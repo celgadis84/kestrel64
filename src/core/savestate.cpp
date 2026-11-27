@@ -456,7 +456,8 @@ auto restoreState(System& sys, const u8* data, usize len, std::string& err) -> b
   Header want = makeHeader(sys);
   if(h.magic != kMagic)     { err = "no es un estado de kestrel64"; return false; }
   if(h.version != kVersion && h.version != 21 && h.version != 20 && h.version != 19 && h.version != 18 && h.version != 17 && h.version != 16 && h.version != 15 && h.version != 14) { err = "version de estado incompatible"; return false; }
-  if(h.crc1 != want.crc1 || h.crc2 != want.crc2) { err = "el estado es de otra ROM"; return false; }
+  // romSizeKb = 0: instantanea de encendido sin ROM (System::pristine), valida para cualquier ROM.
+  if(h.romSizeKb != 0 && (h.crc1 != want.crc1 || h.crc2 != want.crc2)) { err = "el estado es de otra ROM"; return false; }
   if(h.rdramSize != want.rdramSize) { err = "tamano de RDRAM distinto"; return false; }
 
   StateIO io;

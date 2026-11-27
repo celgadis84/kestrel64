@@ -36,6 +36,7 @@ ventana es un cliente más del mismo servidor, en el mismo proceso.
 | `mem.watch` | puntos de observación de lectura/escritura sobre RDRAM física |
 | `code.load` / `rsp.load` | carga en caliente de un binario en RDRAM / IMEM-DMEM |
 | `rom.load` | cambia la ROM y relanza el sistema sin salir del proceso |
+| `rom.reload` | cambio de ROM en proceso con restauracion de estado power-on (determinista); ver MCP-GUIA |
 | `usb.log` | salida del USB SC64 (`osSyncPrintf`/debug USB del homebrew), ver `KESTREL_USB` |
 | `rsp.bp.add/del/list` | puntos de ruptura del RSP sobre PC de IMEM (`del` sin `addr` borra todos) |
 | `rsp.disasm` | IMEM desensamblada con mnemónicos del RSP (VU, LWC2/SWC2, COP0 SP_*/DPC_*), marca `bp` |

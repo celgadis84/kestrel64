@@ -54,6 +54,9 @@ auto System::init(const std::string& romPath, std::string& error) -> bool {
     else if(v == "32" || v == "32mb") rdramBytes = Memory::RDRAM_SIZE_MAX;
   }
   memory.resetSized(rdramBytes);
+  // Estado de encendido sin ROM: lo que rom.reload restaura antes de repetir init() (ver
+  // serviceReload). Solo la primera vez; la cabecera sale con romSizeKb = 0 (marca de "sin ROM").
+  if(pristine.empty() && rom.data.empty()) captureState(*this, pristine);
   // El tamano no se anuncia solo: el invitado lo lee en RDRAM 0x318 (osMemSize) y 0x3F0,
   // que el arranque rapido rellena desde rdram.size(), y el camino rapido del dynarec lo
   // acota con jitRdramSz, que sale del mismo sitio al compilar cada bloque.
@@ -630,12 +633,14 @@ auto System::serviceStateReq() -> void {
     std::printf("[state] no se carga ni se rebobina durante el juego en red\n");
     std::fflush(stdout);
   }
-  if(save < 0 && load < 0 && !rew && !netSync && !live) return;
+  const bool reload = reloadReq.exchange(false, std::memory_order_acq_rel);
+  if(save < 0 && load < 0 && !rew && !netSync && !live && !reload) return;
 
   std::lock_guard<CoreMutex> lk(coreMutex);
   quiesceRcp();
   if(netSync) netplay::serviceSync(*this);
   if(live) applyLiveOpts();
+  if(reload) { serviceReload(); return; }
   if(save < 0 && load < 0 && !rew) return;
 
   std::string err, msg;
@@ -668,6 +673,41 @@ auto System::serviceStateReq() -> void {
   std::fflush(stdout);
   { std::lock_guard<std::mutex> ml(stateMsgMutex); stateMsg = msg; }
   stateSeq.fetch_add(1, std::memory_order_release);
+}
+
+auto System::serviceReload() -> void {
+  std::string path, msg;
+  { std::lock_guard<std::mutex> lk(stateMsgMutex); path = reloadPath; }
+  bool ok = false;
+  Rom probe;
+  std::string err;
+  if(pristine.empty()) msg = "sin estado de encendido";
+  else if(!probe.loadFile(path, err)) msg = err;   // ROM mala: la maquina actual no se toca
+  else {
+    const auto t0 = std::chrono::steady_clock::now();
+    quiesceRcp();
+    memory.flushSaveFile();                        // el guardado de la ROM vieja va a su disco
+    const std::vector<u8> pr = pristine;           // init() no la reemplaza, pero por si acaso
+    if(!restoreState(*this, pr.data(), pr.size(), err)) msg = "restaurar encendido: " + err;
+    else {
+      rom = Rom();
+      rewinder.clear();
+      nmiAt = 0; viFieldPend = false;
+      stepFields.store(0, std::memory_order_relaxed);
+      std::string e2;
+      if(!init(path, e2)) msg = e2;
+      else {
+        ok = true;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        char b[160]; std::snprintf(b, sizeof b, "ROM recargada en %.1f ms", ms);
+        msg = b;
+      }
+    }
+  }
+  std::fprintf(stderr, "[rom.reload] %s\n", msg.c_str());
+  std::fflush(stderr);
+  { std::lock_guard<std::mutex> lk(stateMsgMutex); reloadMsg = msg; reloadOk = ok; }
+  reloadSeq.fetch_add(1, std::memory_order_release);
 }
 
 auto System::applyLiveOpts() -> void {

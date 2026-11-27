@@ -74,6 +74,7 @@ private:
   auto dbgCodeLoad(const json::Value& args, const std::vector<u8>& reqBlob, json::Value& data, std::string& err) -> void;
   auto dbgRspLoad(const json::Value& args, const std::vector<u8>& reqBlob, json::Value& data, std::string& err) -> void;
   auto dbgRomLoad(const json::Value& args, json::Value& data, std::string& err) -> void;
+  auto dbgRomReload(const json::Value& args, json::Value& data, std::string& err) -> void;
   auto dbgUsb(const std::string& cmd, const json::Value& args, const std::vector<u8>& reqBlob, json::Value& data, std::vector<u8>& blob, std::string& err) -> void;
 
   // Command handlers.

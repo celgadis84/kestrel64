@@ -262,7 +262,8 @@ struct System {
   // desincronia). Va por el mismo camino que el estado guardado: espera al reposo del RCP.
   std::atomic<bool> netSyncReq{false};
   auto stateReqPending() const -> bool {
-    return stateSaveReq.load(std::memory_order_relaxed) >= 0 ||
+    return reloadReq.load(std::memory_order_relaxed) ||
+           stateSaveReq.load(std::memory_order_relaxed) >= 0 ||
            stateLoadReq.load(std::memory_order_relaxed) >= 0 ||
            rewindReq.load(std::memory_order_relaxed) != 0 ||
            netSyncReq.load(std::memory_order_relaxed) ||
@@ -271,6 +272,22 @@ struct System {
   // Opciones en caliente del menu (rt::LiveOpts): trucos, rebobinado, texturas HD. Con el
   // nucleo parado y el RCP quieto; la llama serviceStateReq.
   auto applyLiveOpts() -> void;
+  // rom.reload (MCP): cambia de ROM EN el proceso, sin tocar hilos del RCP ni el contexto GPU
+  // (Vulkan/ventana). Lo pide la telemetria (requestReload) y lo atiende el hilo de ejecucion en
+  // serviceStateReq, con el RCP en reposo: restaura el estado de encendido (instantanea sin ROM
+  // tomada en init) y repite init() con la ROM nueva. Resultado en reloadMsg / reloadOk.
+  std::atomic<bool> reloadReq{false};
+  std::atomic<u64>  reloadSeq{0};
+  std::string       reloadPath, reloadMsg;   // bajo stateMsgMutex
+  bool              reloadOk = false;
+  std::vector<u8>   pristine;                // estado de encendido, sin ROM (captureState en init)
+  auto requestReload(const std::string& path) -> u64 {
+    { std::lock_guard<std::mutex> lk(stateMsgMutex); reloadPath = path; }
+    u64 seq = reloadSeq.load(std::memory_order_acquire);
+    reloadReq.store(true, std::memory_order_release);
+    return seq;
+  }
+  auto serviceReload() -> void;   // con coreMutex cogido y el RCP en reposo
   u32  stateWaitSlices = 0;   // subtramos corridos esperando reposo para una peticion
   bool rewindDue = false;     // foto de rebobinado pedida por un cierre de campo y aun no hecha
   u32  rewindWaitSlices = 0;

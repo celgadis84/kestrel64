@@ -14,6 +14,8 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <thread>
+#include <chrono>
 
 namespace kestrel::telemetry {
 
@@ -311,6 +313,8 @@ auto Server::dispatchDbg(const std::string& cmd, const json::Value& args, const 
     data.set("insns", list);
   } else if(cmd == "rom.load") {
     dbgRomLoad(args, data, err);
+  } else if(cmd == "rom.reload") {
+    dbgRomReload(args, data, err);
   } else if(cmd == "usb.log") {
     dbgUsb(cmd, args, reqBlob, data, blob, err);
   } else {
@@ -484,6 +488,26 @@ auto Server::dbgRomLoad(const json::Value& args, json::Value& data, std::string&
   system.shutdown.store(true, std::memory_order_release);
   data.set("path", path);
   data.set("msg", "relanzando con la ROM nueva; reconectar en ~1-2 s");
+}
+
+// Cambio de ROM EN el proceso (docs/MCP-GUIA.md, rom.reload): sin relanzar, con hilos del RCP,
+// contexto GPU y ventana vivos. El hilo de ejecucion lo atiende con el RCP en reposo
+// (System::serviceReload); aqui se espera el resultado SIN coreMutex (lo necesita el).
+auto Server::dbgRomReload(const json::Value& args, json::Value& data, std::string& err) -> void {
+  const std::string path = args.get("path").asString();
+  if(path.empty()) { err = "falta path"; return; }
+  { std::ifstream f(path, std::ios::binary); if(!f) { err = "no se puede abrir " + path; return; } }
+  const u64 seq = system.requestReload(path);
+  // En pausa el bucle corre hasta el reposo del RCP (stateReqPending), asi que tambien llega.
+  for(int i = 0; i < 1500 && system.reloadSeq.load(std::memory_order_acquire) == seq; i++) {
+    if(system.shutdown.load()) { err = "emulador cerrandose"; return; }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  if(system.reloadSeq.load(std::memory_order_acquire) == seq) { err = "rom.reload: sin respuesta en 3 s (guest sin reposo del RCP?)"; return; }
+  std::lock_guard<std::mutex> lk(system.stateMsgMutex);
+  if(!system.reloadOk) { err = system.reloadMsg; return; }
+  data.set("path", path);
+  data.set("msg", system.reloadMsg);
 }
 
 auto Server::dbgUsb(const std::string&, const json::Value& args, const std::vector<u8>&, json::Value& data,

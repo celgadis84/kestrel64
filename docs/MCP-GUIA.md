@@ -84,6 +84,14 @@ conectar. El servidor acepta varios clientes a la vez (MCP + `scripts/pad.py`).
   `rdpBusyPct`/`rspBusyPct`/`cpuWaitPct`, `viFields`, `viFlips`, pausado/parado.
   Es la primera llamada para saber si la cosa avanza.
 - `run_control(action)`: `'pause' | 'resume' | 'reset'`. No existe `'run'`.
+- `rom.reload(path)` (telemetria, sin wrapper MCP): cambia de ROM dentro del proceso, sin reiniciar
+  ni cerrar ventana/contexto Vulkan. Para los hilos en reposo del RCP, restaura una instantanea
+  "power-on sin ROM" (tomada en el primer `init`), vacia JIT/RSP JIT, carga la ROM y hace reset
+  en frio. Mide ~15 ms dentro (44-47 ms con ida y vuelta TCP). Determinista: el hash FNV del
+  estado CPU por campo (`KESTREL_FIELDHASH=1`, lineas `[fh]`) y las lineas `[k64e]` de la ROM
+  recargada coinciden con un arranque limpio (`scripts/reload_smoke.py <exe> <romA> <romB>`,
+  fight2d -> plat2d, 240 campos identicos). Respuesta `{path, msg}`; error si la ROM no carga
+  (la anterior sigue). Diferencia con `rom.load`: este restaura el estado de maquina completo.
 - `frame_advance(fields)`: avanza N campos de video y vuelve a pausar.
 - `cpu_step(count)`: paso a paso de instrucciones.
 - `state_save(slot)` / `state_load(slot)`: savestate completo, slots 0..9 (los mismos
