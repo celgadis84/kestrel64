@@ -8,6 +8,8 @@
 #include "../core/movie.hpp"
 #include "../gpurdp/gpurdp.hpp"
 #include "../video/capture.hpp"
+#include "../audio/audio.hpp"
+#include <cstring>
 #include "../net/netplay.hpp"
 #include <algorithm>
 #include <cctype>
@@ -171,6 +173,15 @@ auto Server::dispatch(const json::Value& req, const std::vector<u8>& reqBlob, js
     cmdRspTasks(data); done();
   } else if(cmd == "vi.capture") {
     if(cmdViCapture(args, data, blob)) done(); else fail("vi.capture: VI blanked or bad geometry");
+  } else if(cmd == "ai.pull") {
+    // PCM de la AI acumulado desde la ultima llamada: blob = s16 LE estereo entrelazado.
+    // La primera llamada arma la toma (anillo ~1,5 s); sin llamadas no cuesta nada.
+    std::vector<s16> pcm; u32 rate = 0; u64 dropped = 0;
+    audio::tapPull(pcm, rate, dropped);
+    blob.resize(pcm.size() * 2);
+    if(!pcm.empty()) std::memcpy(blob.data(), pcm.data(), blob.size());
+    data.set("rate", (u64)rate).set("frames", (u64)(pcm.size() / 2)).set("dropped", dropped);
+    done();
   } else if(cmd.rfind("capture.", 0) == 0) {
     if(cmdCapture(cmd, args, data)) done(); else fail(cmd + ": " + data.get("msg").asString());
   } else if(cmd.rfind("netplay.", 0) == 0) {

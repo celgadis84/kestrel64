@@ -28,6 +28,7 @@
 //  - N64 stores samples as big-endian s16; the pull-from-RDRAM helper byteswaps.
 
 #include "../core/types.hpp"
+#include <vector>
 
 namespace kestrel::audio {
 
@@ -44,6 +45,11 @@ auto push(const s16* frames, u32 nframes) -> void;
 // `addr` is the physical start, `len` the byte count. Opens the device lazily at
 // `sampleRate` on the first call. Bounds-checked; a partial/oob span is clipped.
 auto pushRdram(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> void;
+
+// Telemetria (ai.pull): devuelve y vacia el PCM s16 estereo entrelazado (host-endian) acumulado
+// desde la ultima llamada, con su sample rate y las muestras descartadas por desbordamiento
+// (anillo ~1,5 s). La primera llamada arma la toma; antes de ella no se copia nada.
+auto tapPull(std::vector<s16>& out, u32& rate, u64& dropped) -> void;
 
 // Stop playback and release the device. Safe to call when never initialised.
 auto shutdown() -> void;

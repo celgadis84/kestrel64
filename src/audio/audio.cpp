@@ -284,8 +284,54 @@ static auto wavDump(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate)
   std::fflush(f);
 }
 
+// Toma de telemetria (ai.pull): anillo acotado de PCM s16 estereo del host, independiente del
+// dispositivo de sonido. Solo se llena tras el primer ai.pull (tapOn); si nadie lo pide, el
+// coste es una lectura atomica. Mutex corto: el hilo CPU solo copia, nunca espera al cliente.
+namespace {
+constexpr u32 kTapFrames = 65536;                     // ~1,5 s a 44,1 kHz
+std::atomic<bool> tapOn{false};
+std::mutex tapMx;
+std::vector<s16> tapRing;                             // kTapFrames*2 muestras
+u32 tapRd = 0, tapCount = 0;                          // cursor de lectura y muestras pendientes
+u32 tapRate = 0;
+u64 tapDropped = 0;                                   // muestras descartadas por desbordamiento
+auto tapPush(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> void {
+  if(addr >= size) return;
+  if(len > size - addr) len = size - addr;
+  u32 n = (len / 2) & ~1u;
+  if(!n) return;
+  std::lock_guard<std::mutex> lk(tapMx);
+  if(tapRing.empty()) tapRing.assign((size_t)kTapFrames * 2, 0);
+  tapRate = sampleRate;
+  const u32 cap = (u32)tapRing.size();
+  const u8* p = base + addr;
+  if(n > cap) { p += (size_t)(n - cap) * 2; tapDropped += n - cap; n = cap; tapCount = 0; }
+  if(tapCount + n > cap) {                            // desborda: se tiran las mas viejas
+    u32 over = tapCount + n - cap;
+    tapRd = (tapRd + over) % cap; tapCount -= over; tapDropped += over;
+  }
+  u32 wr = (tapRd + tapCount) % cap;
+  for(u32 i = 0; i < n; i++) {
+    tapRing[wr] = (s16)((p[i * 2] << 8) | p[i * 2 + 1]);
+    if(++wr == cap) wr = 0;
+  }
+  tapCount += n;
+}
+}  // namespace
+
+auto tapPull(std::vector<s16>& out, u32& rate, u64& dropped) -> void {
+  tapOn.store(true, std::memory_order_release);
+  std::lock_guard<std::mutex> lk(tapMx);
+  rate = tapRate; dropped = tapDropped;
+  out.resize(tapCount);
+  const u32 cap = (u32)tapRing.size();
+  for(u32 i = 0; i < tapCount; i++) out[i] = tapRing[(tapRd + i) % cap];
+  tapRd = 0; tapCount = 0;
+}
+
 auto pushRdram(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> void {
   wavDump(base, size, addr, len, sampleRate);
+  if(tapOn.load(std::memory_order_acquire)) tapPush(base, size, addr, len, sampleRate);
   capture::onAudio(base, size, addr, len, sampleRate);   // pista del video en grabacion
 #ifdef _WIN32
   if(g.disabled) return;

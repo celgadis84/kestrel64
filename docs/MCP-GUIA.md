@@ -230,3 +230,14 @@ Flujo recomendado para A/B de una optimizacion del juego:
   del anfitrion. Para comparar, usar campos de video o intercambios de buffer, no
   instrucciones.
 - Leer texto volcado con `tr -d '\0'`: los volcados van rellenos de NUL.
+
+## Audio por telemetria: `ai.pull`
+
+`ai.pull` (sin argumentos) devuelve en el blob el PCM s16 little-endian estereo entrelazado que la
+AI ha sacado desde la llamada anterior; `data` = `{rate, frames, dropped}` (`dropped` = muestras
+tiradas por desbordamiento del anillo, acumulado). Anillo acotado de ~1,5 s (65536 tramas). La
+primera llamada arma la toma: hasta entonces `pushRdram` solo mira un atomico, sin copiar nada, y
+el hilo CPU solo toma un mutex corto para copiar, nunca espera al cliente. No depende de que haya
+dispositivo de sonido (vale con `--run` o `KESTREL_AUDIO=0`) y no toca estado emulado ni RDRAM.
+Lo usa la vista N64 del editor del engine (Web Audio). Medido con plat2d: 99,2 % del sample rate
+en 6 s (GPU-RDP a velocidad real).
