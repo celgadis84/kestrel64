@@ -31,6 +31,13 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   D-caché y acceso sin caché, latencias de MULT/DIV y FPU por tabla, y enclavamientos), con
   sus perillas `KESTREL_ICACHECOST`, `DCACHECOST`, `UNCACHEDCOST`, `FPUCOST`, `MULDIVCOST` e
   `INTERLOCK`. Está apagado de fábrica y cubierto por los modos `phys` de `gate_all.sh`.
+- **Hueco de fidelidad de velocidad (2026-12-03)**: el modelo de fábrica (fallos de caché
+  gratis) sobrestima ~3x un programa de código/datos grandes. Port de un motor de PC grande (r8,
+  desde savestate, en partida): 17,4 fps de fábrica, 5,2 con `KESTREL_CACHECOST=1`, 6,5 con `phys`
+  completo; en consola real el usuario ve 1-2 fps. Queda un resto de ~3x sin explicar entre
+  `phys` y la consola (candidatos: contención de RDRAM con RSP/RDP en los fallos, coste de
+  escritura de líneas sucias, latencia real del relleno de línea). Sin corregir aún: medir
+  ports grandes con `phys` y calibrar contra hardware cuando haya una medida de consola.
 - **Memoria de 4 MB** seleccionable con `KESTREL_RDRAM=4|8`.
 - **PGO de fábrica**: perfil `pgo/kestrel.profdata` commiteado. Medido el 2026-09-24 en un
   i7-870: Perfect Dark -7,1 %, Super Mario 64 -8,6 %, DK64 -4,2 %, con statehash idéntico.
