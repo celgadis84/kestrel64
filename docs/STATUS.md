@@ -38,6 +38,12 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   `phys` y la consola (candidatos: contención de RDRAM con RSP/RDP en los fallos, coste de
   escritura de líneas sucias, latencia real del relleno de línea). Sin corregir aún: medir
   ports grandes con `phys` y calibrar contra hardware cuando haya una medida de consola.
+  Medida de consola (2026-12-04, mismo port y ROM, linea de perf en pantalla, ms por cuadro):
+  consola 15,0 fps / 66,6 ms con CPU 64, RSP 31, RDP 52; kestrel64 de fabrica 18 / 12 / 24.
+  CPU 3,5x (fallos de cache, ya conocido), pero tambien RSP 2,6x y RDP 2,2x: el emulador
+  subestima el tiempo de RSP y RDP, y eso no se explica por la cache de la CPU (candidatos:
+  contencion de RDRAM entre CPU/RSP/RDP, coste de DMA de la RSP, coste por pixel/carga de
+  textura del RDP). Anotado, sin corregir.
 - **Memoria de 4 MB** seleccionable con `KESTREL_RDRAM=4|8`.
 - **PGO de fábrica**: perfil `pgo/kestrel.profdata` commiteado. Medido el 2026-09-24 en un
   i7-870: Perfect Dark -7,1 %, Super Mario 64 -8,6 %, DK64 -4,2 %, con statehash idéntico.
