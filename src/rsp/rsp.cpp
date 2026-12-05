@@ -160,6 +160,13 @@ Rsp::Rsp() {
   // salto de bucles de espera: una vuelta saltada no la veria el modelo. Los dos son atajos
   // de anfitrion fieles (mismo md5/statehash), asi que la emulacion sale igual.
   { const char* v = std::getenv("KESTREL_RSP_TIMING"); if(v && v[0] == '1') { tm = new RspTiming(); idleOn = false; } }
+  // Reloj de invitado del RSP por el modelo de ciclos (KESTREL_RSPCLOCK=model, con KESTREL_RSP_TIMING=1). Pensado
+  // para la fase fisica, pero la medida de consola (STATUS, 2026-12-05) dice que el chip va MAS LENTO que una
+  // instruccion por ciclo, no mas rapido: queda opt-in hasta calibrar DMA / contencion de RDRAM.
+  if(tm) {
+    const char* k = std::getenv("KESTREL_RSPCLOCK");
+    clockModel = k && k[0] == 'm';
+  }
   // Dynarec del RSP. Por defecto encendido, igual que el de la CPU, y con el interprete
   // como oraculo: KESTREL_RSPJIT=0 lo apaga y el md5 del framebuffer tiene que salir igual.
   {
@@ -2422,7 +2429,8 @@ auto Rsp::step(u64 maxInsns) -> void {
     if(pubMid) {
       // En Threaded esta llamada es la tarea ENTERA en el worker, y el regulador del hilo
       // CPU (Memory::rcpPace) necesita ver el avance mientras corre, no solo al final.
-      cyclesRun.fetch_add(ran - exactPub, std::memory_order_relaxed); exactPub = ran;
+      if(clockModel) publishModel(); else cyclesRun.fetch_add(ran - exactPub, std::memory_order_relaxed);
+      exactPub = ran;
       // Notificar solo si hay alguien dormido. Sin esperador, notify_all sigue siendo
       // una llamada a la CRT y un candado; con esperador, una llamada al kernel. El
       // fetch_add anterior publica cyclesRun ANTES de leer el contador (ver rspWaiters).
@@ -2433,7 +2441,7 @@ auto Rsp::step(u64 maxInsns) -> void {
   // Threaded el worker llama a step() con la tarea entera y nadie los contaba: el heartbeat
   // decia "RSP 0.0%" justo cuando el RSP es el palo largo. Se publica una vez por llamada,
   // no por instruccion, asi que no toca la linea de cache en el bucle caliente.
-  cyclesRun.fetch_add(ran - exactPub, std::memory_order_relaxed);
+  if(clockModel) publishModel(); else cyclesRun.fetch_add(ran - exactPub, std::memory_order_relaxed);
   exactPub = ran;
   mem->rcp.sp_pc = pc & 0xffc;
   if(halt) {
@@ -2447,7 +2455,8 @@ auto Rsp::step(u64 maxInsns) -> void {
         const u64 now = cyclesRun.load(std::memory_order_relaxed);
         const u64 from = mem->spKickCycles > taskFrom ? mem->spKickCycles : taskFrom;
         u32 s2 = ty < 8 ? ty : 0; taskN[s2]++; taskCyc[s2] += now > from ? now - from : 0;
-        if(tm) tm->taskEnd(ty); }
+        if(tm) tm->taskEnd(ty);
+        if(clockModel) publishModel(); }   // el pendiente del modelo (flush de taskEnd) entra en el fin
       dbg::g.rspEnd(cyclesRun.load(std::memory_order_relaxed) - mem->spKickCycles, mem->cartNow());
       static const bool tr = std::getenv("KESTREL_RSPTRACE") != nullptr;
       if(tr) { static unsigned n = 0; n++;

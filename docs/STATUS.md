@@ -44,6 +44,18 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   subestima el tiempo de RSP y RDP, y eso no se explica por la cache de la CPU (candidatos:
   contencion de RDRAM entre CPU/RSP/RDP, coste de DMA de la RSP, coste por pixel/carga de
   textura del RDP). Anotado, sin corregir.
+- **Reloj de invitado del RSP (2026-12-05, hueco PARCIAL, sin cerrar)**: el RSP avanza su reloj una
+  instruccion = un ciclo (`Rsp::step`); el modelo de ciclos (`KESTREL_RSP_TIMING=1`: pares SU/VU, esperas,
+  burbujas, DMA) solo alimentaba el perfil. Nuevo `KESTREL_RSPCLOCK=model` (con `KESTREL_RSP_TIMING=1`): el
+  reloj de invitado sigue al modelo (`publishModel`, `exactCycles`; idle-skip ya va apagado con el modelo).
+  Medido en un port grande (Vortex2, fase fisica, mismo estado): el modelo da 0,84-0,87 del tiempo de
+  instrucciones (28,7 ms frente a 33,6 por cuadro); la tarea grafica acaba 33,6-34,5 ms tras el lanzamiento
+  en vez de 40-41, pero campos/tick no cambia (2,72 con modelo, 2,70 sin el: sigue por encima de 2 campos).
+  Validacion contra consola: el perfhud de consola da RSP 31-33 ms por cuadro (DmDeck16, 2 bots) donde el
+  modo fisico con un reloj de instrucciones ya daba ~25: el chip va MAS LENTO que una instruccion por ciclo,
+  y el modelo (mas rapido) aleja el emulador de la consola. Por eso queda opt-in y el modo por defecto y el
+  fisico no cambian (statehash igual). Falta en el modelo lo que hace al chip mas lento: latencia y
+  contencion de RDRAM de las DMA del RSP (y de las del RDP / CPU a la vez), coste real de `mfc0` de estado.
 - **Memoria de 4 MB** seleccionable con `KESTREL_RDRAM=4|8`.
 - **PGO de fábrica**: perfil `pgo/kestrel.profdata` commiteado. Medido el 2026-09-24 en un
   i7-870: Perfect Dark -7,1 %, Super Mario 64 -8,6 %, DK64 -4,2 %, con statehash idéntico.

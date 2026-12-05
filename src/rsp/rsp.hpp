@@ -209,6 +209,7 @@ struct Rsp {
   // sumar el tramo pendiente da el MISMO numero sin escribir nada.
   auto exactCycles() const -> u64 {
     u64 c = cyclesRun.load(std::memory_order_relaxed);
+    if(clockModel) return c + (tm->cycle > modelPub ? tm->cycle - modelPub : 0);
     if(exactOn) {
       const u64 ranNow = exactEnd - exactLeft;
       if(ranNow > exactPub) c += ranNow - exactPub;
@@ -273,7 +274,20 @@ struct Rsp {
   auto dpcFastJump(u64 cyc, u32 val) -> void;
   auto hash31() const -> u32;
 
+  // RELOJ DEL MODELO (fase fisica): con el modelo de ciclos activo (KESTREL_RSP_TIMING=1) y la CPU en el
+  // modelo fisico (KESTREL_CPI distinto de 2), el reloj de invitado del RSP avanza con los ciclos del
+  // modelo (pares SU/VU, esperas de dependencia, burbujas de salto, esperas de DMA) en vez de una
+  // instruccion = un ciclo, como el chip. KESTREL_RSPCLOCK=insn / model lo fuerza. modelPub = `tm->cycle`
+  // ya sumado a cyclesRun. Ver docs/STATUS.md (hueco de fidelidad del RSP).
+  bool clockModel = false;
+  u64  modelPub = 0;
+  auto publishModel() -> void {
+    const u64 m = tm->cycle;
+    if(m > modelPub) cyclesRun.fetch_add(m - modelPub, std::memory_order_relaxed);
+    modelPub = m;
+  }
   auto publishExact() -> void {
+    if(clockModel) { publishModel(); return; }
     if(!exactOn) return;
     const u64 ranNow = exactEnd - exactLeft;
     if(ranNow <= exactPub) return;
