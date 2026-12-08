@@ -87,6 +87,25 @@ def tri_area(w):
     return a
 
 
+# HW cost of a triangle by render mode (clk = base + per scanline + per pixel), fit of the console
+# sweeps in kestrel64-sdk docs/data/rdptime_hw_2026-11-04b.csv (tools/rdptime_fit.py there):
+# the Z cost depends on compare / update / decal, and a 2-cycle pass without Z pays ~2 clk/px.
+HW_MODES = {
+    '-': (38, 14, 1.0), '2C': (60, 11, 1.96), 'R': (43, 39, 1.9), '2CR': (48, 39, 1.86),
+    'Z': (75, 49, 2.65), 'ZRA': (72, 50, 2.6), 'ZR': (72, 71, 3.3),
+    'ZC': (51, 39, 2.07), 'ZCR': (64, 59, 2.7), 'ZDEC': (31, 29, 1.11), 'ZDECA': (51, 46, 1.8),
+    'ZU': (56, 25, 1.72), 'ZU2C': (60, 25, 2.0),   # ZU2C: not swept, 2-cycle per pixel assumed
+}
+def hw_key(om):
+    zc, zu, rd, aa = om >> 4 & 1, om >> 5 & 1, om >> 6 & 1, om >> 3 & 1
+    two = (om >> 52 & 3) == 1
+    if not zc and not zu: return ('2CR' if two else 'R') if rd else ('2C' if two else '-')
+    if zc and zu: return ('ZR' if aa else 'ZRA') if rd else 'Z'
+    if zu: return 'ZU2C' if two else 'ZU'
+    if (om >> 10 & 3) == 3: return 'ZDECA' if aa else 'ZDEC'
+    return 'ZCR' if rd else 'ZC'
+
+
 def rect_area(w):
     w0, w1 = w[0], w[1] if len(w) > 1 else 0
     xl, yl, xh, yh = (w0 >> 44) & 0xFFF, (w0 >> 32) & 0xFFF, (w0 >> 12) & 0xFFF, w0 & 0xFFF
@@ -213,7 +232,7 @@ try:
     print(f'dup tris {dup}  dup area {dupa:.0f} px  ops', ' '.join(f'{o:02x}:{n}' for o, n in sorted(hist.items(), key=lambda x: -x[1])[:12]))
     # HW cost estimate from demo 54 (docs/data/rdptime_hw_2026-11-04.csv, tools/rdptime_fit.py):
     # clk = base + per line + per pixel, by Z / AA. Lines = scanlines the triangle spans.
-    HW = {'': (38, 14, 1.0), 'R': (43, 39, 1.9), 'Z': (75, 49, 2.65), 'ZR': (72, 71, 3.3)}   # R = IM_RD (sweep b)
+    HW = HW_MODES
     est, om3, lines_tot, by = 0.0, 0, 0, {}
     for c in cmds:
         op = c['op']
@@ -223,11 +242,11 @@ try:
             yl, yh = s14((w[0] >> 32) & 0x3FFF) / 4, s14(w[0] & 0x3FFF) / 4
             ln = max(0, min(SH, int(yl + 0.999)) - max(0, int(yh)))
             a = tri_area(w)
-            key = ('Z' if om3 & 0x10 else '') + ('R' if om3 & 0x40 else '')
+            key = hw_key(om3)
             b, pl, pp = HW[key]
             cl = b + pl * ln + pp * a
             est += cl; lines_tot += ln
-            g = by.setdefault(key or '-', [0, 0, 0.0, 0.0]); g[0] += 1; g[1] += ln; g[2] += a; g[3] += cl
+            g = by.setdefault(key, [0, 0, 0.0, 0.0]); g[0] += 1; g[1] += ln; g[2] += a; g[3] += cl
         elif op in (0x24, 0x25, 0x36):
             a = rect_area(w); cl = 10 + 14 * 240 * a / 76800 + (0.6 if op == 0x36 else 1.0) * a
             est += cl; g = by.setdefault('rect', [0, 0, 0.0, 0.0]); g[0] += 1; g[2] += a; g[3] += cl
