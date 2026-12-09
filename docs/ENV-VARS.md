@@ -166,7 +166,9 @@ cualquier escritura dentro del FIFO del RDP aun sin consumir (el volcado de una 
 cuenta si CAMBIA bytes dentro de la ventana), y `[dirty!]` cuando un DMA del SP escribe RDRAM
 bajo una linea que la D$ de la CPU tiene sucia (fallo de coherencia independiente del ritmo del
 RDP) · `KESTREL_RDPVALID=<n>` valida el stream RDP contra los cuelgues/corrupciones conocidos del
-HW (triangulo en COPY/FILL, LOAD de 4bpp, falta de SYNC_*...), vuelca los 24 comandos previos al
+HW (triangulo en COPY/FILL, LOAD de 4bpp, falta de SYNC_*: SYNC_TILE si se reconfigura una
+tile que usa una primitiva texturizada o un LOAD, SYNC_LOAD si se carga sobre palabras de TMEM
+que lee una primitiva pendiente; reglas de rdpq_debug de libdragon), vuelca los 24 comandos previos al
 aviso n y los saltos del puntero de lectura · `KESTREL_RDPMODES=1` imprime una vez cada valor
 distinto de los comandos de estado (modos, combinador, imagenes, tile, colores): diff entre dos
 programas que deberian pintar igual · `[rdp!]` (siempre) avisa de un comando cortado entre dos

@@ -26,7 +26,7 @@ namespace kestrel {
 
 namespace {
 constexpr u32 kMagic   = 0x4b535436;   // 'KST6'
-constexpr u32 kVersion = 22;  // 22: la paleta (TLUT) vive en TMEM, sin bloque aparte; se aceptan v14..v21; 21: SET_KEY_R/GB (centro/escala/ancho), se aceptan v14..v20; 20: borde de tijera de FILL/COPY (sx1fc), se aceptan v14..v19; 19: fin de IO_BUSY del PI aparte del valor del bus (cartIoBusyUntil), se aceptan v14..v18; 18: modo de arranque del PIF (pifBootMode, ROM bloqueada, checksum, plazo de 0x08), se aceptan v14..v17; 17: delta-z de SET_PRIM_DEPTH (prim_dz), se aceptan v14..v16; 16: min_level de SET_PRIM_COLOR (LOD), se aceptan v14/v15; 15: Transfer Pak (registros + MBC y RAM del cartucho GB), se aceptan estados v14; 14: plazos armados de VI y AI (viNextAt/aiNextAt/evNextAt); 13: plazo del PI en vuelo (piBusy/piDoneAt);
+constexpr u32 kVersion = 23;  // 23: acarreo de direccion del DMA del AI (ai_carry), se aceptan v14..v22; 22: la paleta (TLUT) vive en TMEM, sin bloque aparte; se aceptan v14..v21; 21: SET_KEY_R/GB (centro/escala/ancho), se aceptan v14..v20; 20: borde de tijera de FILL/COPY (sx1fc), se aceptan v14..v19; 19: fin de IO_BUSY del PI aparte del valor del bus (cartIoBusyUntil), se aceptan v14..v18; 18: modo de arranque del PIF (pifBootMode, ROM bloqueada, checksum, plazo de 0x08), se aceptan v14..v17; 17: delta-z de SET_PRIM_DEPTH (prim_dz), se aceptan v14..v16; 16: min_level de SET_PRIM_COLOR (LOD), se aceptan v14/v15; 15: Transfer Pak (registros + MBC y RAM del cartucho GB), se aceptan estados v14; 14: plazos armados de VI y AI (viNextAt/aiNextAt/evNextAt); 13: plazo del PI en vuelo (piBusy/piDoneAt);
                               // 12: pareja pendiente de la tuberia (enclavamientos);
                               // 11: fines de tarea de SP/DP armados y aun sin vencer;
                               // 10: ciclos de parada pendientes (coste de fallo de cache);
@@ -235,6 +235,7 @@ auto visitRcp(StateIO& io, Rcp& p) -> void {
   io.pod(p.ai_dacrate); io.pod(p.ai_bitrate);
   io.arr(p.ai_fifo_addr, 2); io.arr(p.ai_fifo_len, 2);
   io.pod(p.ai_fifo_count); io.pod(p.ai_play_remaining);
+  if(io.version >= 23) io.pod(p.ai_carry);   // v23: acarreo del DMA del AI
   io.pod(p.aiLastRetired); io.pod(p.aiAcc);
   io.pod(p.pi_dram_addr); io.pod(p.pi_cart_addr); io.pod(p.pi_rd_len); io.pod(p.pi_wr_len);
   io.pod(p.pi_status); io.arr(p.pi_bsd, 8);
@@ -455,7 +456,7 @@ auto restoreState(System& sys, const u8* data, usize len, std::string& err) -> b
   std::memcpy(&h, data, sizeof(h));
   Header want = makeHeader(sys);
   if(h.magic != kMagic)     { err = "no es un estado de kestrel64"; return false; }
-  if(h.version != kVersion && h.version != 21 && h.version != 20 && h.version != 19 && h.version != 18 && h.version != 17 && h.version != 16 && h.version != 15 && h.version != 14) { err = "version de estado incompatible"; return false; }
+  if(h.version != kVersion && h.version != 22 && h.version != 21 && h.version != 20 && h.version != 19 && h.version != 18 && h.version != 17 && h.version != 16 && h.version != 15 && h.version != 14) { err = "version de estado incompatible"; return false; }
   // romSizeKb = 0: instantanea de encendido sin ROM (System::pristine), valida para cualquier ROM.
   if(h.romSizeKb != 0 && (h.crc1 != want.crc1 || h.crc2 != want.crc2)) { err = "el estado es de otra ROM"; return false; }
   if(h.rdramSize != want.rdramSize) { err = "tamano de RDRAM distinto"; return false; }

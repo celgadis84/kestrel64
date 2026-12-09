@@ -10685,3 +10685,19 @@ CombinerOverflow 45.54 -> 45.41, SetPrimColor32BPP 0.79 -> 0.78. Baseline
   los bits de la VA. D$ sigue por PA (anotado en GAPS).
 - systemtest interp / jit / threaded-jit / phys / phys-threaded ALL OK; sm64 interp / jit /
   phys OK (kseg0: VA y PA comparten los bits del índice, nada cambia para juegos sin TLB).
+
+## 2026-12-09 — Fidelidad pedida por la auditoría del SDK: acarreo del AI y SYNC del validador
+
+- AI: acarreo del contador de dirección del DMA. Un búfer que acaba en frontera de 8 KB deja
+  el acarreo para la muestra siguiente, que ya es del búfer nuevo: este empieza 0x2000 más
+  allá de lo escrito (libultra `osAiSetNextBuffer` resta 0x2000 por eso; ares lo modela con
+  `dmaAddressCarry`). Antes kestrel64 reproducía mal el audio de libultra en ese caso (leía
+  8 KB antes). Estado v23. Prueba: SDK `22_music` con los búferes forzados a acabar en
+  frontera da `[ai] HW` (0x413780 -> 0x415780); el SDK actual (evita la frontera) da 0.
+- `KESTREL_RDPVALID`: SYNC_TILE / SYNC_LOAD por tile y por palabra de TMEM ocupada, como
+  el validador de libdragon. Antes cualquier primitiva (FILL_RECT incluido) pedía SYNC_TILE y
+  SYNC_LOAD: falsos avisos en el SDK (04_rsp, 22_music). Ahora el SDK da 0 avisos en 04, 22,
+  35, 38 y 40, y una variante sin SYNC_LOAD/SYNC_TILE en `tex.c` da 40 en 38 y 40.
+- Cuelgue por DPC_END durante SYNC_FULL: ya estaba (`dpcHazardCheck`). Comprobado con el
+  SDK: `k64_rdp_finish` + más comandos + flush avisa sin el arreglo A1 y no avisa con él.
+- gate_quick ALL OK (systemtest threaded-jit, sm64 interp y gpurdp-jit md5 b5521b24...).

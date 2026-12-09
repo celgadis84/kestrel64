@@ -120,8 +120,11 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   `gpurdp::sharedVk()` + `gpurdp::queueLock`. GAPS #15 cerrado; ver `docs/GPU-RDP.md`, Fase 7.
 - **Coste del RDP en tiempo de invitado**: modelo actual con rmse 0,1332 contra las medidas
   de Thar0; falta el coste de setup por primitiva y por span. Hay datos de consola
-  (2026-10-24) pero no se calibra todavía. `KESTREL_RDP_STRICT=1` avisa de escrituras a
-  DPC_START/END durante SYNC_FULL. Desde 2026-11-02 el paseo de coste lleva sombra de z
+  (2026-10-24) pero no se calibra todavía. Escribir DPC_START/END durante un SYNC_FULL avisa
+  siempre (`[rdp] HW hazard`); `KESTREL_RDP_STRICT=1` además congela el RDP como la consola.
+  `KESTREL_RDPVALID` comprueba los SYNC con las reglas del validador de libdragon (tile y
+  palabras de TMEM ocupadas por primitivas texturizadas; FILL_RECT o triángulo sin textura
+  no ocupan nada). Desde 2026-11-02 el paseo de coste lleva sombra de z
   (píxeles muertos por el test de z ya no se cobran como escritos; `KESTREL_RDPCOST_Z=0`) y
   `rdp.stats` da `pixelDetail` (px por chunk/línea, gclk/px, parte de z, IM_RD, primitivas
   por tamaño).
@@ -145,6 +148,10 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
 
 - Salida waveOut desacoplada del núcleo; AI_LEN y AI_STATUS se mantienen al día
   (2026-10-23). Con el CPI de fábrica de 1,4 el silencio medido es 0 %.
+- Bug de HW del DMA del AI modelado (2026-12-09): si un búfer acaba justo en frontera de
+  8 KB, el siguiente empieza 0x2000 más allá de AI_DRAM_ADDR (acarreo del contador; fuentes:
+  libultra `osAiSetNextBuffer`, ares `dmaAddressCarry`). Aviso `[ai] HW:` las 4 primeras veces.
+  Estado guardado v23 (`ai_carry`; se aceptan v14..v22).
 - Diagnóstico: `KESTREL_AUDIOSTAT` y volcado a WAV con `KESTREL_WAVDUMP`.
 - Limitación: solo Windows (GAPS #8, multiplataforma).
 

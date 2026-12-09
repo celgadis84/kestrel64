@@ -373,8 +373,28 @@ auto SoftRdp::run(Memory& mem, u32 start, u32 end, bool xbus) -> u32 {
     static const bool valid = std::getenv("KESTREL_RDPVALID") != nullptr;
     if(valid && !costOnly) {
       static u32 nwarn = 0;
-      static bool drawPipe = false, drawLoad = false, drawTile = false;
+      // Reglas de SYNC como el validador de libdragon (rdpq_debug.c, validate_busy_*): el pipe
+      // queda ocupado tras cualquier primitiva; una TILE queda ocupada si una primitiva la usa
+      // o un LOAD la usa, y reconfigurarla (SET_TILE/SET_TILE_SIZE/LOAD_TILE) pide SYNC_TILE;
+      // la TMEM queda ocupada en las palabras que leen las primitivas texturizadas, y cargar
+      // encima pide SYNC_LOAD. Una primitiva sin textura (FILL_RECT, triangulo sin TEX) no
+      // ocupa tiles ni TMEM.
+      static bool drawPipe = false;
+      static bool tileBusy[8] = {};
+      static u8 tmemBusy[64] = {};                        // 1 bit por palabra de 64 bits (512)
+      auto markTmem = [&](u32 w0, u32 n) { for(u32 w = w0; w < w0 + n && w < 512; w++) tmemBusy[w >> 3] |= (u8)(1u << (w & 7)); };
+      auto busyTmem = [&](u32 w0, u32 n) { for(u32 w = w0; w < w0 + n && w < 512; w++) if(tmemBusy[w >> 3] & (1u << (w & 7))) return true; return false; };
+      auto useTile = [&](u32 t) {
+        t &= 7; tileBusy[t] = true;
+        const Tile& tt = tiles[t];
+        const u32 rows = ((tt.th >> 2) >= (tt.tl >> 2) ? (tt.th >> 2) - (tt.tl >> 2) : 0) + 1;
+        const u32 n = rows * (tt.line ? tt.line : 1);
+        if(tt.size == 3 || tt.fmt == 1) { markTmem(tt.tmem & 0xff, n); markTmem((tt.tmem & 0xff) + 256, n); }
+        else markTmem(tt.tmem, n);
+        if(tlutMode()) { if(tt.size == 0) markTmem(256 + tt.palette * 16, 16); else markTmem(256, 256); }
+      };
       const bool draw = (op >= 0x08 && op <= 0x0f) || op == 0x24 || op == 0x25 || op == 0x36;
+      const bool texDraw = (op >= 0x08 && op <= 0x0f && (op & 2)) || op == 0x24 || op == 0x25;
       const u32 cyc = cycleType();
       static u32 histA[24], histOp[24], histN = 0;
       static const u32 dumpAt = (u32)std::atoi(std::getenv("KESTREL_RDPVALID"));
@@ -395,8 +415,17 @@ auto SoftRdp::run(Memory& mem, u32 start, u32 end, bool xbus) -> u32 {
       if((op == 0x30 || op == 0x33 || op == 0x34) && ti_size == 0) warn("LOAD from a 4bpp texture image (hang)");
       if(op == 0x33 && ((cmd >> 12) & 0xfff) + 1 > 2048) warn("LOAD_BLOCK over 2048 texels");
       if(op == 0x30 && tiles[(cmd >> 24) & 7].tmem < 256) warn("LOAD_TLUT into low TMEM");
-      if((op == 0x30 || op == 0x33 || op == 0x34) && drawLoad) warn("LOAD after draw without SYNC_LOAD");
-      if((op == 0x35 || op == 0x32) && drawTile) warn("SET_TILE(_SIZE) after draw without SYNC_TILE");
+      if(op == 0x30 || op == 0x33 || op == 0x34) {      // LOAD_TLUT / LOAD_BLOCK / LOAD_TILE
+        const Tile& lt = tiles[(cmd >> 24) & 7];
+        const u32 lo = (u32)(cmd >> 44) & 0xfff, hi = (u32)(cmd >> 12) & 0xfff;
+        u32 n;
+        if(op == 0x33) n = ((((hi - lo + 1) & 0xfff) << ti_size) >> 1) / 8 + 1;      // texels -> palabras
+        else if(op == 0x30) n = ((hi >> 2) >= (lo >> 2) ? (hi >> 2) - (lo >> 2) : 0) + 1;  // una por entrada
+        else { const u32 tl0 = (u32)(cmd >> 32) & 0xfff, th0 = (u32)cmd & 0xfff;
+               n = (((th0 >> 2) >= (tl0 >> 2) ? (th0 >> 2) - (tl0 >> 2) : 0) + 1) * (lt.line ? lt.line : 1); }
+        if(busyTmem(lt.tmem, n)) warn("LOAD into TMEM in use without SYNC_LOAD");
+      }
+      if((op == 0x35 || op == 0x32 || op == 0x34) && tileBusy[(cmd >> 24) & 7]) warn("SET_TILE(_SIZE)/LOAD_TILE on a tile in use without SYNC_TILE");
       if((op == 0x2f || op == 0x3c || op == 0x3f || op == 0x3e || op == 0x2d) && drawPipe) warn("mode/image change after draw without SYNC_PIPE");
       static u32 nextA = 0, njump = 0;
       if(cur != nextA && njump++ < 60)
@@ -404,10 +433,17 @@ auto SoftRdp::run(Memory& mem, u32 start, u32 end, bool xbus) -> u32 {
       nextA = cur + (op >= 0x08 && op <= 0x0f ? (4 + ((op & 4) ? 8 : 0) + ((op & 2) ? 8 : 0) + ((op & 1) ? 2 : 0)) * 8
                                              : op == 0x24 || op == 0x25 ? 16 : 8);
       histA[histN % 24] = cur; histOp[histN % 24] = op; histN++;
-      if(draw) drawPipe = drawLoad = drawTile = true;
+      if(draw) drawPipe = true;
+      if(texDraw) {                                      // tile de la primitiva (+1 en 2 ciclos, +niveles de LOD)
+        const u32 t = (op == 0x24 || op == 0x25) ? (u32)(cmd >> 24) & 7 : (u32)(cmd >> 48) & 7;
+        const u32 extra = (op == 0x24 || op == 0x25) ? (cyc == 1 ? 1u : 0u)
+                        : std::max<u32>((u32)(cmd >> 51) & 7, cyc == 1 ? 1u : 0u);
+        for(u32 i = 0; i <= extra; i++) useTile(t + i);
+      }
+      if(op == 0x30 || op == 0x33 || op == 0x34) tileBusy[(cmd >> 24) & 7] = true;   // el LOAD usa su tile
       if(op == 0x27 || op == 0x29) drawPipe = false;
-      if(op == 0x26 || op == 0x29) drawLoad = false;
-      if(op == 0x28 || op == 0x29) drawTile = false;
+      if(op == 0x26 || op == 0x29) std::memset(tmemBusy, 0, sizeof(tmemBusy));
+      if(op == 0x28 || op == 0x29) std::memset(tileBusy, 0, sizeof(tileBusy));
     }
 
     // triangles have a variable length; everything else is one 64-bit word.

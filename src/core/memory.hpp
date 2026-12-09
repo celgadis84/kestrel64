@@ -180,6 +180,12 @@ struct Rcp {
   u32 ai_fifo_addr[2] = {}, ai_fifo_len[2] = {};
   u32 ai_fifo_count = 0;     // buffers queued (0..2)
   u32 ai_play_remaining = 0; // bytes left in the currently playing buffer
+  // Acarreo del contador de direccion del DMA del AI (bug de HW). El contador suma 4 en los bits
+  // 0..12 y el acarreo a los bits 13..23 se aplica en la SIGUIENTE muestra; si el bufer acaba
+  // justo en frontera de 8 KB, esa muestra ya es del bufer siguiente, que empieza 0x2000 mas
+  // alla de lo escrito. Fuentes: libultra osAiSetNextBuffer (resta 0x2000 tras un bufer que
+  // acaba en frontera, hdwrBugFlag) y ares n64/ai/ai.cpp (dmaAddressCarry).
+  u32 ai_carry = 0;
   // Reloj del DAC de audio. El AI no consume "un bufer por campo": consume 4 bytes por
   // muestra a `rate` muestras/s, continuamente, asi que en un campo caben MAS de un bufer
   // cuando el juego los encola cortos (y menos de uno cuando los encola largos). Estos dos

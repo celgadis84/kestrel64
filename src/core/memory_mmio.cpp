@@ -583,7 +583,18 @@ auto Memory::mmioWrite32(u32 a, u32 v) -> void {
       if(len && rcp.ai_fifo_count < 2) {
         // El DAC acaba leyendo el buffer entero de RDRAM; se contabiliza al aceptarlo.
         ramBytesAi.fetch_add(len, std::memory_order_relaxed);
-        rcp.ai_fifo_addr[rcp.ai_fifo_count] = rcp.ai_dram;
+        // Bug de HW del acarreo (ver Rcp::ai_carry): el bufer anterior acabo en frontera de
+        // 8 KB, asi que este empieza 0x2000 mas alla de AI_DRAM_ADDR.
+        u32 aiAddr = rcp.ai_dram;
+        if(rcp.ai_carry) {
+          aiAddr = (aiAddr + 0x2000u) & 0xffffffu & rcp.dramMask;
+          static u32 nCarry = 0;
+          if(nCarry++ < 4)
+            std::fprintf(stderr, "[ai] HW: el bufer anterior acabo en frontera de 8 KB; este DMA lee de "
+                         "%06x en vez de %06x (len=%u)\n", aiAddr, rcp.ai_dram, len);
+        }
+        rcp.ai_carry = ((aiAddr + len) & 0x1fffu) == 0;
+        rcp.ai_fifo_addr[rcp.ai_fifo_count] = aiAddr;
         rcp.ai_fifo_len[rcp.ai_fifo_count]  = len;
         if(rcp.ai_fifo_count == 0) rcp.ai_play_remaining = len;  // starts playing now
         rcp.ai_fifo_count++;
@@ -594,8 +605,8 @@ auto Memory::mmioWrite32(u32 a, u32 v) -> void {
         // Fan the accepted buffer out to the host speakers. Read-only on RDRAM, so
         // this cannot perturb determinism (systemtest / lockstep md5 unaffected).
         u32 rate = rcp.ai_dacrate ? (aiVidClock / (rcp.ai_dacrate + 1)) : 32'000u;
-        dmaSettle(rcp.ai_dram, (u64)rcp.ai_dram + len);
-        audio::pushRdram(rdram.data(), (u32)rdram.size(), rcp.ai_dram, len, rate);
+        dmaSettle(aiAddr, (u64)aiAddr + len);
+        audio::pushRdram(rdram.data(), (u32)rdram.size(), aiAddr, len, rate);
       }
       break;
     }
