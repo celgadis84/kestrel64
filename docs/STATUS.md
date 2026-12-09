@@ -143,6 +143,17 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
 - **Captura** (2026-10-30): PNG con F9; vídeo con F8, en MP4 H.264 + AAC por Media
   Foundation o AVI MJPEG + PCM, a tiempo de invitado. También por MCP (`screenshot`,
   `video_*`) y con `KESTREL_RECORD` (`src/video/capture.hpp`).
+- **Brecha emu/HW abierta: VI con stride 1024** (anotado 2026-12-09, sin resolver). El port
+  PSX del SDK con el VI leyendo directo de su VRAM (imagen 1024x512 RGBA5551, `VI_WIDTH`
+  1024, origen = área visible, 320x240 escalado) muestra en N64 real rayas verticales de
+  color desde la intro (2026-11-05); kestrel64 lo pinta bien. Hipótesis, por orden: (1)
+  fetch del VI: con stride 1024 cada línea cae en otra página/banco de RDRAM y el VI no
+  llega a tiempo (o recoge mal el burst) mientras el RDP escribe en el mismo banco, y aquí
+  el VI lee RDRAM gratis; (2) restricción de `VI_WIDTH` > 640 con `X_SCALE`/AA (el filtro
+  lee la línea anterior a 2 KB de distancia); (3) escrituras del RDP concurrentes sobre la
+  línea que el VI está leyendo. ROM mínima para la consola: demo `98_viwide` del SDK
+  (cuatro modos: stride 320/1024, con o sin el RDP rellenando otra zona del mismo búfer
+  cada cuadro; A/B cambia de modo). Pendiente de que el usuario la corra en HW.
 
 ## Audio
 
