@@ -1046,6 +1046,10 @@ static auto emitFpMove(Emitter& e, u32 op, FpBails& b) -> bool {
   const s32 gOff   = (s32)(rt * 8);                // RBX == &gpr[0]
   if(!g_fk.cu1) { e.test_m8_imm(RBX, stOff, 0x20); // CU1
                   b.add(e.jcc_rel32_placeholder(0x84)); }
+  if(rs == 1 || rs == 5) {                         // DMFC1/DMTC1 fuera del modo kernel normal (KSU/
+    e.test_m8_imm(RBX, stOff - 3, 0x1E);           // EXL/ERL): al CALL, que mira UX/SX (fpu64Refused)
+    b.add(e.jcc_rel32_placeholder(0x85));
+  }
   // Emite `body(disp)` con el desplazamiento del registro FPU segun FR (impar: dos ramas).
   auto fprSel = [&](bool w64, auto&& body) {
     s32 d1 = fprOff + (s32)(rd * 8);               // FR=1, o par

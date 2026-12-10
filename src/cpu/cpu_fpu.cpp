@@ -440,9 +440,19 @@ KC1A(kestrel_jitDIVS, 3, 0x10) KC1A(kestrel_jitDIVD, 3, 0x11)
 // fabricar la VA de la op, y las seis comprobaciones de desviacion al volver) y el switch
 // de cop1op. El unico caso que SI puede desviar -- CU1=0, que vectoriza Coprocessor
 // Unusable -- delega en jitInterpOp, que monta el contexto exacto que necesita la excepcion.
+// DMFC1/DMTC1 son operaciones de 64 bits: en modo usuario/supervisor de 32 bits (Status.UX/SX
+// a 0, sin EXL/ERL) el VR4300 las rechaza con Unimplemented Operation (FPE, Cause E de FCSR),
+// visto en consola (2026-12-10: un DMTC1 en modo usuario con UX=0 = excepcion 15, FCSR 00020000).
+static inline bool fpu64Refused(u32 st) {
+  if(st & 6u) return false;                        // EXL/ERL: modo kernel
+  u32 ksu = (st >> 3) & 3u;
+  return ksu == 2 ? !(st & 0x20u) : ksu == 1 ? !(st & 0x40u) : false;
+}
 template<u32 RSc>
 auto CPU::jitCop1Move(u32 op, u32 off) -> u8 {
   if(__builtin_expect(!((u32)cop0[C0_Status] & 0x2000'0000u), 0)) return jitInterpOp(op, off);
+  if constexpr(RSc == 1 || RSc == 5)
+    if(__builtin_expect(fpu64Refused((u32)cop0[C0_Status]), 0)) return jitInterpOp(op, off);
   u32 rt = (op >> 16) & 31, rd = (op >> 11) & 31;
   if      constexpr(RSc == 0) set(rt, sext32(fprGet32(rd)));                       // MFC1
   else if constexpr(RSc == 1) set(rt, fprGet64(rd));                               // DMFC1
@@ -469,10 +479,14 @@ auto CPU::cop1op(u32 op) -> void {
   u32 rs = RS;
   switch(rs) {
   case 0x00: /*MFC1*/ set(RT, sext32(fprGet32(RD))); return;
-  case 0x01: /*DMFC1*/ set(RT, fprGet64(RD)); return;
+  case 0x01: /*DMFC1*/
+    if(fpu64Refused((u32)cop0[C0_Status])) { fcr31 = (fcr31 & ~0x0003'F000u) | (1u << 17); takeException(15); return; }
+    set(RT, fprGet64(RD)); return;
   case 0x02: /*CFC1*/ set(RT, sext32(RD == 31 ? fcr31 : RD == 0 ? fcr0 : 0)); return;
   case 0x04: /*MTC1*/ fprSet32(RD, (u32)gpr[RT]); return;
-  case 0x05: /*DMTC1*/ fprSet64(RD, gpr[RT]); return;
+  case 0x05: /*DMTC1*/
+    if(fpu64Refused((u32)cop0[C0_Status])) { fcr31 = (fcr31 & ~0x0003'F000u) | (1u << 17); takeException(15); return; }
+    fprSet64(RD, gpr[RT]); return;
   case 0x06: /*CTC1*/ if(RD == 31) {  // FCSR write mask
       fcr31 = (u32)gpr[RT] & 0x0183'FFFFu;
       // A CTC1 that leaves an armed Cause bit fires the FP exception immediately:
