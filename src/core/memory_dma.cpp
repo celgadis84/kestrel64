@@ -284,7 +284,7 @@ auto Memory::spDma(bool toRam) -> void {
         if(d < rdram.size()) {
           if(n > (u32)(rdram.size() - d)) n = (u32)(rdram.size() - d);    // final de los chips
           if(toRam) { dmaCopy(&rdram[d], &sp[mo], n); wrtag::markRange(d, n, wrtag::kSpDma, wrPc); }
-          else      dmaCopy(&sp[mo], &rdram[d], n);
+          else      { wrtag::readCheck(d, n, rdram.data(), (u32)rdram.size(), "SP-DMA", wrPc); dmaCopy(&sp[mo], &rdram[d], n); }
         } else if(!toRam) {
           std::memset(&sp[mo], 0, n);        // sin chip que responda: se leen ceros
         }

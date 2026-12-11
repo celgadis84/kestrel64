@@ -171,6 +171,10 @@ auto CPU::reset() -> void {
       const DCacheLine& l = self->dcache[(phys >> 4) & 0x1ff];
       return l.tagv == ((phys & ~0xfu) | 1u) && l.dirty;
     };
+    wrtag::staleProbe = [](uint32_t phys, const uint8_t* ram) -> bool {
+      const DCacheLine& l = self->dcache[(phys >> 4) & 0x1ff];
+      return l.tagv == ((phys & ~0xfu) | 1u) && l.dirty && std::memcmp(l.data, ram, 16) != 0;
+    };
   }
   for(auto& r : gpr) r = 0;
   hi = lo = 0;

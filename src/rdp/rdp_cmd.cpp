@@ -33,6 +33,16 @@ auto SoftRdp::copyRun(const V& m, u32 src, u32 dst, u32 n) -> void {
 
 auto SoftRdp::loadTile(Memory& mem, u32 t, bool block, u64 cmd) -> void {
   if(texpack::active()) hdNoteLoad(t, block, cmd);
+  if(wrtag::tag) {                     // KESTREL_WRTAG: texels the CPU still holds dirty in its D$
+    const u32 b2 = ti_size == 0 ? 1 : 2u << (ti_size - 1);   // half-bytes per texel
+    const u32 s0 = (u32)(cmd >> 46) & 0x3ff, t0 = (u32)(cmd >> 34) & 0x3ff;
+    const u32 s1 = (u32)(cmd >> 14) & 0x3ff, t1 = (u32)(cmd >> 2) & 0x3ff;
+    const u32 sz = (u32)mem.rdram.size();
+    const u32 bs0 = (u32)(cmd >> 44) & 0xfff, bs1 = (u32)(cmd >> 12) & 0xfff;   // LOAD_BLOCK: whole texels
+    if(block) wrtag::readCheck(ti_addr + bs0 * b2 / 2, ((bs1 >= bs0 ? bs1 - bs0 : 0) + 1) * b2 / 2 + 1, mem.rdram.data(), sz, "RDP-LOAD", 0);
+    else for(u32 y = t0; y <= t1 && y < t0 + 1024; y++)
+      wrtag::readCheck(ti_addr + (y * ti_width + s0) * b2 / 2, ((s1 >= s0 ? s1 - s0 : 0) + 1) * b2 / 2 + 1, mem.rdram.data(), sz, "RDP-LOAD", 0);
+  }
   // Copy texels from the texture image (RDRAM, ti_addr/ti_width/ti_size) into TMEM
   // at the tile's base. LOAD_TILE walks a [SL,TL]..[SH,TH] rectangle (fields in
   // 10.2); LOAD_BLOCK copies a contiguous run (SL..SH linear texels).

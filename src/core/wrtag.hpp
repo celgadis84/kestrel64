@@ -122,6 +122,22 @@ inline auto mark(uint32_t phys, uint8_t who, uint32_t pc, bool changed = true) -
 inline bool (*dirtyProbe)(uint32_t phys) = nullptr;
 inline std::atomic<int> dirtyN{0};
 
+// Lectura rancia: un DMA (SP o carga de textura del RDP) que LEE RDRAM bajo una linea que la D$
+// de la CPU tiene sucia y con bytes distintos a la RDRAM lee el dato viejo: la escritura de la CPU
+// aun no ha llegado (falta un writeback antes del DMA). En la consola sale o no segun cuando se
+// expulse la linea respecto al momento del DMA, que en el emulador es otro: aqui se ve siempre.
+// staleProbe(phys, ram) = la linea de phys esta sucia en la D$ y difiere de ram[16].
+inline bool (*staleProbe)(uint32_t phys, const uint8_t* ram) = nullptr;
+inline std::atomic<int> staleN{0};
+inline auto readCheck(uint32_t phys, uint32_t nbytes, const uint8_t* rdram, uint32_t ramSize, const char* who, uint32_t pc) -> void {
+  if(!tag || !staleProbe || !nbytes) return;
+  for(uint32_t a = phys & ~15u; a < phys + nbytes && a + 16 <= ramSize; a += 16)
+    if(staleProbe(a, rdram + a) && staleN.fetch_add(1, std::memory_order_relaxed) < 60) {
+      std::fprintf(stderr, "[stale!] %s pc=%08x lee phys=0x%06x con la linea SUCIA y distinta en la D$ de la CPU\n", who, pc, a);
+      std::fflush(stderr);
+    }
+}
+
 inline auto markRange(uint32_t phys, uint32_t nbytes, uint8_t who, uint32_t pc) -> void {
   if(!tag || !nbytes) return;
   if(dirtyProbe && who == kSpDma)

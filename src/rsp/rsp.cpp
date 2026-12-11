@@ -663,8 +663,47 @@ auto Rsp::cpuReached(u64 t) -> bool {
   return t <= cpuSeen;
 }
 
+// --- SP DMA in flight (KESTREL_SPDMACHK) ------------------------------------
+static const bool g_spDmaChk = []{ const char* e = std::getenv("KESTREL_SPDMACHK"); return e && e[0] == '1'; }();
+auto Rsp::dmaChkStart(int rd, u32 v) -> void {
+  const u32 ma = mem->rcp.sp_mem_addr;
+  if(ma & 0x1000) return;                                 // IMEM: code, not checked
+  const u32 len = ((v & 0xfff) + 8) & ~7u, rows = ((v >> 12) & 0xff) + 1, bytes = len * rows;
+  // the console's SP DMA: ~8 bytes a cycle plus a setup and a little per row (conservative)
+  u64 start = exactCycles();
+  for(auto& p : dmaPend) if(p.hi && p.end > start) start = p.end;   // queued behind the one in flight
+  DmaPend& d = dmaPend[dmaPend[0].hi && dmaPend[0].end > exactCycles() ? 1 : 0];
+  d.lo = ma & 0xff8; d.hi = d.lo + (bytes > 0x1000 ? 0x1000 : bytes);
+  d.end = start + 16 + bytes / 8 + rows * 2; d.toRam = rd == 3;
+}
+auto Rsp::dmaChk(u32 a, u32 n, bool store, u32 op) -> void {
+  const u64 now = exactCycles();
+  for(auto& d : dmaPend) {
+    if(!d.hi) continue;
+    if(now >= d.end) { d.hi = 0; continue; }
+    if(!store && d.toRam) continue;                        // reading what is going out: fine
+    const u32 x = a & 0xfff;
+    if(x + n <= d.lo || x >= d.hi) continue;
+    if(dmaChkN++ < 60)
+      std::fprintf(stderr, "[spdma!] pc=%03x op=%08x %s DMEM 0x%03x+%u while the %s DMA over [%03x,%03x) is in flight (%llu cycles left)\n",
+                   (unsigned)(curpc & 0xffc), (unsigned)op, store ? "writes" : "reads", (unsigned)x, (unsigned)n,
+                   d.toRam ? "DMEM->RDRAM" : "RDRAM->DMEM", (unsigned)d.lo, (unsigned)d.hi, (unsigned long long)(d.end - now));
+  }
+}
+
+auto Rsp::dmaChkVec(u32 op, bool store) -> void {
+  const u32 sub = op >> 11 & 31;
+  s32 imm = (s32)(op & 0x7f); if(imm & 0x40) imm -= 0x80;
+  const u32 sc = sub < 4 ? 1u << sub : sub == 4 || sub == 5 ? 16u : sub == 0x0b ? 16u : 8u;
+  u32 a = r[op >> 21 & 31] + (u32)(imm * (s32)sc);
+  u32 n = sub < 4 ? 1u << sub : 16u;
+  if(sub >= 4) a &= ~15u;
+  dmaChk(a, n, store, op);
+}
+
 // --- COP0 register access (SP + DPC) ----------------------------------------
 auto Rsp::mfc0(int rt, int rd) -> void {
+  if(g_spDmaChk && !(rd & 8) && ((rd & 7) == 4 || (rd & 7) == 6)) dmaPend[0].hi = dmaPend[1].hi = 0;   // waited
   if((rd & 0xf) == 10) bumpOwned(mem->rcp.dpcCurReads);  // DPC_CURRENT (solo escribe el RSP)
   // Directo al decodificador de MMIO. `Memory::read32` empieza por cart, dominio de save
   // y `resolve`, y `resolve` recorre la lista de regiones entera antes de rendirse -- y
@@ -762,6 +801,7 @@ auto Rsp::mtc0(int rd, u32 v) -> void {
   // invitado del RSP, asi que aqui ese reloj tiene que estar exacto, no redondeado a la
   // ultima frontera de tanda. Un fetch_add por MTC0 -- unas pocas por tarea.
   publishExact();
+  if(g_spDmaChk && !(rd & 8) && ((rd & 7) == 2 || (rd & 7) == 3)) dmaChkStart(rd & 7, v);
   // Directo al decodificador de MMIO, por lo mismo que `mfc0` (ver alli). El microcodigo
   // programa cada DMA con cuatro MTC0 seguidos, asi que el prologo de `Memory::write32`
   // -- IS-Viewer, cart, dominio de save y el recorrido entero de regiones de `resolve`,
@@ -929,17 +969,17 @@ auto Rsp::exec(u32 op) -> void {
     else if((op >> 21 & 0x1f) == 0x04) mtc0(rd, r[rt]);
     break;
   case 0x12: execCop2(op); break;                                            // COP2
-  case 0x20: setR(rt, (s8)rb(r[rs] + simm)); break;                          // LB
-  case 0x21: setR(rt, (s16)rHalf(r[rs] + simm)); break;                      // LH
-  case 0x23: setR(rt, rWord(r[rs] + simm)); break;                           // LW
-  case 0x24: setR(rt, rb(r[rs] + simm)); break;                              // LBU
-  case 0x25: setR(rt, rHalf(r[rs] + simm)); break;                           // LHU
-  case 0x27: setR(rt, rWord(r[rs] + simm)); break;                           // LWU
-  case 0x28: wb(r[rs] + simm, (u8)r[rt]); break;                             // SB
-  case 0x29: wHalf(r[rs] + simm, (u16)r[rt]); break;                         // SH
-  case 0x2b: wWord(r[rs] + simm, r[rt]); break;                              // SW
-  case 0x32: execLoad(op); break;                                           // LWC2
-  case 0x3a: execStore(op); break;                                          // SWC2
+  case 0x20: if(g_spDmaChk) dmaChk(r[rs] + simm, 1, false, op); setR(rt, (s8)rb(r[rs] + simm)); break;                          // LB
+  case 0x21: if(g_spDmaChk) dmaChk(r[rs] + simm, 2, false, op); setR(rt, (s16)rHalf(r[rs] + simm)); break;                      // LH
+  case 0x23: if(g_spDmaChk) dmaChk(r[rs] + simm, 4, false, op); setR(rt, rWord(r[rs] + simm)); break;                           // LW
+  case 0x24: if(g_spDmaChk) dmaChk(r[rs] + simm, 1, false, op); setR(rt, rb(r[rs] + simm)); break;                              // LBU
+  case 0x25: if(g_spDmaChk) dmaChk(r[rs] + simm, 2, false, op); setR(rt, rHalf(r[rs] + simm)); break;                           // LHU
+  case 0x27: if(g_spDmaChk) dmaChk(r[rs] + simm, 4, false, op); setR(rt, rWord(r[rs] + simm)); break;                           // LWU
+  case 0x28: if(g_spDmaChk) dmaChk(r[rs] + simm, 1, true, op); wb(r[rs] + simm, (u8)r[rt]); break;                             // SB
+  case 0x29: if(g_spDmaChk) dmaChk(r[rs] + simm, 2, true, op); wHalf(r[rs] + simm, (u16)r[rt]); break;                         // SH
+  case 0x2b: if(g_spDmaChk) dmaChk(r[rs] + simm, 4, true, op); wWord(r[rs] + simm, r[rt]); break;                              // SW
+  case 0x32: if(g_spDmaChk) dmaChkVec(op, false); execLoad(op); break;     // LWC2
+  case 0x3a: if(g_spDmaChk) dmaChkVec(op, true); execStore(op); break;     // SWC2
   }
 }
 

@@ -165,7 +165,14 @@ SI-DMA / RDP) con el PC del guest (SP-DMA: `0x04001000|pc` del RSP), lo imprime 
 cualquier escritura dentro del FIFO del RDP aun sin consumir (el volcado de una linea de D$ solo
 cuenta si CAMBIA bytes dentro de la ventana), y `[dirty!]` cuando un DMA del SP escribe RDRAM
 bajo una linea que la D$ de la CPU tiene sucia (fallo de coherencia independiente del ritmo del
-RDP) · `KESTREL_RDPVALID=<n>` valida el stream RDP contra los cuelgues/corrupciones conocidos del
+RDP), y `[stale!]` cuando un DMA del SP o una carga de textura del RDP (LOAD_TILE/BLOCK) LEE RDRAM
+bajo una linea sucia y distinta en la D$ (falta un writeback antes del DMA: en consola sale o no
+segun cuando se expulse la linea) · `KESTREL_SPDMACHK=1` (con `KESTREL_RSPJIT=0`): kestrel hace
+cada DMA del SP de golpe y la consola en muchos ciclos con el RSP corriendo; avisa `[spdma!]`
+cuando el microcodigo lee o escribe DMEM dentro de un DMA aun en vuelo (sin leer SP_DMA_BUSY /
+SP_STATUS desde que lo lanzo y con menos ciclos pasados de los que tarda: 16 + bytes/8 + 2 por
+fila) · `tools/rdpcap.py ROM OUTDIR` graba un cuadro RDP y la RDRAM entera para reproducirlo en
+consola (kestrel64-sdk demo 111_rdpreplay) · `KESTREL_RDPVALID=<n>` valida el stream RDP contra los cuelgues/corrupciones conocidos del
 HW (triangulo en COPY/FILL, LOAD de 4bpp, falta de SYNC_*: SYNC_TILE si se reconfigura una
 tile que usa una primitiva texturizada o un LOAD, SYNC_LOAD si se carga sobre palabras de TMEM
 que lee una primitiva pendiente; reglas de rdpq_debug de libdragon), vuelca los 24 comandos previos al

@@ -472,6 +472,17 @@ private:
   auto wWord(u32 a, u32 v) -> void;
   auto imword(u32 a) const -> u32;
 
+  // KESTREL_SPDMACHK=1 (with KESTREL_RSPJIT=0): kestrel moves an SP DMA at once, the console
+  // over many cycles while the RSP runs on. A DMEM load or store inside a DMA still in flight
+  // (no SP_DMA_BUSY / SP_STATUS read since, and fewer cycles gone than the transfer takes) reads
+  // data not in yet or changes what is still going out: "[spdma!]". See docs/ENV-VARS.md.
+  struct DmaPend { u32 lo = 0, hi = 0; u64 end = 0; bool toRam = false; };
+  DmaPend dmaPend[2];
+  u32 dmaChkN = 0;
+  auto dmaChkStart(int rd, u32 v) -> void;
+  auto dmaChk(u32 a, u32 n, bool store, u32 op) -> void;
+  auto dmaChkVec(u32 op, bool store) -> void;
+
   auto setR(int n, u32 v) -> void { if(n) r[n] = v; }
   auto take(u32 target) -> void { branch = true; branchTarget = target & 0xffc; }  // RSP PC word-aligned; JR/JALR ignore low 2 bits
 
