@@ -48,3 +48,10 @@ Sin SD no se llega a ningun fallo.
 
   Aqui kestrel debe ser mas fiel que ares, que no tiene flashcart. Hasta entonces, ningun
   emulador ve los fallos que dependen del tiempo de la SD.
+
+## Pendiente (usuario 2026-12-16, para despues del DM de Unreal): ROM de ajuste de tiempos
+
+ROM propia que mida en consola los tiempos de RSP, RDP y contencion de RDRAM, como 97_cachebench hizo
+con la cache de CPU (commit d0cd1c6), para calibrar kestrel64 con esas cifras. Dato de partida, DM de
+Unreal: RSP 13,9 ms/cuadro en el emulador (3 bots, 2026-12-08) frente a 31-33 ms en el perfhud de
+consola; no es la misma escena ni el mismo build. Sin empezar.
