@@ -106,9 +106,9 @@ paso intermedio de una prueba A/B; en cuanto el cambio se da por bueno, `release
 - Double-clicking the exe implies `--play` (run + window + ROM picker); launching from a
   shell keeps the paused-for-MCP default, so gates and debugging are unaffected.
 
-## Verification — run after EVERY change (hard rule)
+## Verification — test only what the change touches (hard rule)
 
-Everything runs from one script; do not hand-roll the invocations.
+Everything runs from one script; do not hand-roll the invocations. Per change: only a targeted test of what it touches; the full battery only once at the end of a batch or when the user asks.
 
 ```bash
 python scripts/validate.py systemtest --mode <mode>   # 0/3721 · 0/2 · 0/6
@@ -122,7 +122,7 @@ sh scripts/gate_quick.sh [krom] [lock] [phys] [thar0] # puerta RAPIDA por cambio
 
 **Politica de puertas (usuario, 2026-10-06, MANDA SOBRE LO DEMAS)**: probar SOLO lo que toca
 el cambio, con una prueba dirigida de segundos (la ROM/escena/modo afectado). Las baterias
-(`gate_*`, krom completo) solo cuando el usuario las pida, tampoco "al cerrar fase". Guia de
+(`gate_*`, krom completo) solo cuando el usuario las pida, salvo una vez al final de una tanda de cambios. Guia de
 la prueba minima: `thar0` si toca coste RDP, una ROM krom afectada si toca rasterizador,
 `lock`/`phys` si toca CPU/RCP, statehash junkrunner64 (SPLEAD=0 DPLOGLEAD=0, THREADS=0 y 1)
 si toca citas RCP. Lo de abajo describe que cubre cada puerta, no cuando lanzarla.
@@ -138,7 +138,7 @@ gets slower. `bench` fixes the guest work (N VI fields) and times the wall clock
 
 Modes: `interp`, `jit`, `jit-nolink`, `threaded`, `threaded-jit` (plus
 `threaded-trace`, `threaded-nolink`; en `gate_all` ademas `rspinterp`, `rspnolink`, `rewind-rtt` y
-`phys`/`phys-threaded` = modelo fisico de ciclos encendido, CPI 1,0 + costes de cache/FPU/MUL-DIV). A change is done when systemtest and sm64
+`phys`/`phys-threaded` = modelo fisico de ciclos encendido, CPI 1,0 + costes de cache/FPU/MUL-DIV). The full battery (once, at the end of a batch): systemtest and sm64
 pass in **all five** and krom shows no regression.
 
 **The sm64 gate stops on VI buffer swaps, not on an instruction count**
@@ -238,8 +238,8 @@ Referencia completa de `KESTREL_*`: `docs/ENV-VARS.md`. Las mas usadas: `KESTREL
 
 - **Every change = genuine, generalizable VR4300/RCP HW semantics. NEVER hardcode to pass
   a test.** The oracle (systemtest / lockstep md5 / krom suite) catches shortcuts.
-- **Verify systemtest (interp+JIT) + lockstep==threaded md5 + krom 47-suite after EVERY
-  change.** No exceptions.
+- **Verify only what the change touches; the full battery (systemtest interp+JIT + lockstep==threaded md5 + krom 47-suite)
+  once at the end of a batch, or when the user asks.**
 - **NEVER touch Perfect Dark** (the `../perfect_dark` decomp) until explicitly ordered.
 - Context goes in `docs/` (committed), NOT in agent memory. Memory = feedback + breadcrumbs.
 - Test the user's hypothesis FIRST (cheap experiment) before own theory. Never block/ask;
