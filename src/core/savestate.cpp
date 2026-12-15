@@ -26,7 +26,7 @@ namespace kestrel {
 
 namespace {
 constexpr u32 kMagic   = 0x4b535436;   // 'KST6'
-constexpr u32 kVersion = 23;  // 23: acarreo de direccion del DMA del AI (ai_carry), se aceptan v14..v22; 22: la paleta (TLUT) vive en TMEM, sin bloque aparte; se aceptan v14..v21; 21: SET_KEY_R/GB (centro/escala/ancho), se aceptan v14..v20; 20: borde de tijera de FILL/COPY (sx1fc), se aceptan v14..v19; 19: fin de IO_BUSY del PI aparte del valor del bus (cartIoBusyUntil), se aceptan v14..v18; 18: modo de arranque del PIF (pifBootMode, ROM bloqueada, checksum, plazo de 0x08), se aceptan v14..v17; 17: delta-z de SET_PRIM_DEPTH (prim_dz), se aceptan v14..v16; 16: min_level de SET_PRIM_COLOR (LOD), se aceptan v14/v15; 15: Transfer Pak (registros + MBC y RAM del cartucho GB), se aceptan estados v14; 14: plazos armados de VI y AI (viNextAt/aiNextAt/evNextAt); 13: plazo del PI en vuelo (piBusy/piDoneAt);
+constexpr u32 kVersion = 24;  // 24: resto fraccionario de las paradas de cache (stallFrac, costes calibrados en 1/16 de ciclo), se aceptan v14..v23; 23: acarreo de direccion del DMA del AI (ai_carry), se aceptan v14..v22; 22: la paleta (TLUT) vive en TMEM, sin bloque aparte; se aceptan v14..v21; 21: SET_KEY_R/GB (centro/escala/ancho), se aceptan v14..v20; 20: borde de tijera de FILL/COPY (sx1fc), se aceptan v14..v19; 19: fin de IO_BUSY del PI aparte del valor del bus (cartIoBusyUntil), se aceptan v14..v18; 18: modo de arranque del PIF (pifBootMode, ROM bloqueada, checksum, plazo de 0x08), se aceptan v14..v17; 17: delta-z de SET_PRIM_DEPTH (prim_dz), se aceptan v14..v16; 16: min_level de SET_PRIM_COLOR (LOD), se aceptan v14/v15; 15: Transfer Pak (registros + MBC y RAM del cartucho GB), se aceptan estados v14; 14: plazos armados de VI y AI (viNextAt/aiNextAt/evNextAt); 13: plazo del PI en vuelo (piBusy/piDoneAt);
                               // 12: pareja pendiente de la tuberia (enclavamientos);
                               // 11: fines de tarea de SP/DP armados y aun sin vencer;
                               // 10: ciclos de parada pendientes (coste de fallo de cache);
@@ -197,6 +197,7 @@ auto visitCpu(StateIO& io, CPU& c) -> void {
                          // con la fase del divisor equivocada y el timer se desvia un tick
   io.pod(c.stallCycles); // ciclos de parada por fallo de cache aun sin volcar a Count: mismo
                          // motivo que countFrac -- es reloj de invitado a medio consumir
+  if(io.version >= 24) io.pod(c.stallFrac);    // v24: resto de paradas en 1/16 de ciclo
   io.pod(c.stallOps); io.pod(c.stallOpsRem);   // y su traduccion a ops, que es lo que ven el
                          // campo de video (viTick) y los plazos de PI/SI (cartNow)
   io.pod(c.ilk); io.pod(c.dcbR);   // pareja pendiente de la tuberia
@@ -456,7 +457,7 @@ auto restoreState(System& sys, const u8* data, usize len, std::string& err) -> b
   std::memcpy(&h, data, sizeof(h));
   Header want = makeHeader(sys);
   if(h.magic != kMagic)     { err = "no es un estado de kestrel64"; return false; }
-  if(h.version != kVersion && h.version != 22 && h.version != 21 && h.version != 20 && h.version != 19 && h.version != 18 && h.version != 17 && h.version != 16 && h.version != 15 && h.version != 14) { err = "version de estado incompatible"; return false; }
+  if(h.version != kVersion && h.version != 23 && h.version != 22 && h.version != 21 && h.version != 20 && h.version != 19 && h.version != 18 && h.version != 17 && h.version != 16 && h.version != 15 && h.version != 14) { err = "version de estado incompatible"; return false; }
   // romSizeKb = 0: instantanea de encendido sin ROM (System::pristine), valida para cualquier ROM.
   if(h.romSizeKb != 0 && (h.crc1 != want.crc1 || h.crc2 != want.crc2)) { err = "el estado es de otra ROM"; return false; }
   if(h.rdramSize != want.rdramSize) { err = "tamano de RDRAM distinto"; return false; }

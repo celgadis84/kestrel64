@@ -59,8 +59,7 @@ SOFT = {"KESTREL_GPURDP": "0"}
 # Fallos de cache y lectura sin cache de cen64 (vr4300/fault.h: 48 I / 44 D / 38), latencias
 # multiciclo de la especificacion SGI R4300 rev 2.2 (MULT 5, DIV 37... paran la tuberia,
 # FPU en bloque) y los enclavamientos de pareja (LDI, sin puente FP, DCB) de n64brew/SGI.
-PHYS = {"KESTREL_CPI": "1.0", "KESTREL_ICACHECOST": "48", "KESTREL_DCACHECOST": "44",
-        "KESTREL_UNCACHEDCOST": "38", "KESTREL_FPUCOST": "block", "KESTREL_MULDIVCOST": "1",
+PHYS = {"KESTREL_CPI": "1.0", "KESTREL_CACHECOST": "1", "KESTREL_FPUCOST": "block", "KESTREL_MULDIVCOST": "1",
         "KESTREL_INTERLOCK": "on"}
 MODES = {
     "interp":        {"KESTREL_JIT": "0", "KESTREL_THREADS": "0", **SOFT},

@@ -1133,6 +1133,7 @@ auto System::run() -> void {
           // Reloj de paradas y pareja pendiente: con costes fisicos la primera divergencia
           // suele verse aqui antes que en los registros.
           mix(cpu.stallOps); mix(cpu.stallOpsRem); mix(cpu.stallCycles); mix(cpu.countFrac);
+          if(cpu.stallFrac) mix(cpu.stallFrac);   // 0 con los costes enteros/apagados: hash intacto
           // dcbR: solo bit0 (store en curso) y bit1 (store anterior sin primer acceso) tienen
           // semantica; los bits altos son historia desplazada que nunca vuelve a bit1, y el JIT
           // la limpia (=1) donde el interprete la conserva (|=1).
@@ -1329,9 +1330,9 @@ auto System::run() -> void {
       {
         double cpiBase = (double)cpu.cpi256 / 128.0;
         double cpiReal = cpiBase + (cpu.retired ? (double)cpu.stallTotal / (double)cpu.retired : 0.0);
-        std::fprintf(stderr, "[cpi] base %.3f  real %.3f  (fallo I %u / D %u ciclos, no-cacheado %u ciclos"
+        std::fprintf(stderr, "[cpi] base %.3f  real %.3f  (fallo I %.2f / D %.2f (+%.2f victima sucia) ciclos, no-cacheado %.2f ciclos"
                      " x %llu lecturas = %.3f%%; %llu ciclos parados = %llu ops equivalentes)\n",
-                     cpiBase, cpiReal, cpu.icMissCycles, cpu.dcMissCycles, cpu.uncachedCycles,
+                     cpiBase, cpiReal, cpu.ic16 / 16.0, cpu.dc16 / 16.0, cpu.wb16 / 16.0, cpu.unc16 / 16.0,
                      (unsigned long long)cpu.uncachedReads,
                      cpu.retired ? 100.0 * (double)cpu.uncachedReads / (double)cpu.retired : 0.0,
                      (unsigned long long)cpu.stallTotal, (unsigned long long)cpu.stallOps);

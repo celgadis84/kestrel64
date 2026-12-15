@@ -249,9 +249,27 @@ struct CPU {
   // la de D 4. cen64 (vr4300/fault.h) cobra ICACHE_ACCESS_DELAY = 48 y DCACHE_ACCESS_DELAY = 44
   // ciclos de parada; ares (dcache.cpp 40, cpu.hpp 48) viene de ahi. KESTREL_CACHECOST fija los
   // dos; KESTREL_ICACHECOST / KESTREL_DCACHECOST los pisan uno a uno.
-  static auto missFromEnv(const char* own) -> u32;   // -> ciclos por fallo (0 = off)
-  u32  icMissCycles = missFromEnv("KESTREL_ICACHECOST");
-  u32  dcMissCycles = missFromEnv("KESTREL_DCACHECOST");
+  //
+  // MODELO UNICO (calibrado con 97_cachebench en consola, 2026-12-10, ciclos de CPU a 93,75 MHz):
+  // relleno de linea de I$ 43,67 - fallo de D$ con victima limpia 34,51 - victima sucia +32
+  // (66,52 en total) - acceso sin cache 32,50 - ALU 1,04 ciclos/op (KESTREL_CPI). No hay otro
+  // modelo de coste: KESTREL_CACHECOST=1 (o "on") solo activa estos valores. Las perillas
+  // *COST con un numero los pisan a mano. Los costes llevan decimales, asi que se guardan en
+  // 1/16 de ciclo (xx16) y el resto fraccionario se arrastra en stallFrac (estado de invitado,
+  // savestate v24); xxCycles es el techo entero que usan las cotas de las guardas del JIT.
+  static constexpr u32 kIcCalib16  = 699;    // 43,67 ciclos
+  static constexpr u32 kDcCalib16  = 552;    // 34,51 ciclos
+  static constexpr u32 kUncCalib16 = 520;    // 32,50 ciclos
+  static constexpr u32 kWbCalib16  = 512;    // +32 ciclos: escribir la victima sucia
+  static auto missFromEnv(const char* own, u32 calib16) -> u32;   // -> 1/16 ciclo por fallo (0 = off)
+  static auto wbFromEnv(const char* own) -> u32;                  // -> 1/16 ciclo, victima sucia
+  u32  ic16 = missFromEnv("KESTREL_ICACHECOST", kIcCalib16);
+  u32  dc16 = missFromEnv("KESTREL_DCACHECOST", kDcCalib16);
+  u32  wb16 = wbFromEnv("KESTREL_DCACHECOST");
+  u32  icMissCycles = (ic16 + 15u) >> 4;
+  u32  dcMissCycles = (dc16 + 15u) >> 4;
+  u32  dcWbCycles   = (wb16 + 15u) >> 4;
+  u32  stallFrac = 0;                    // resto de paradas en 1/16 de ciclo, [0,16): estado de invitado
   // Ciclos de parada acumulados y aun no volcados a Count. Estado de invitado (savestate):
   // en el interprete se drena en cada op, en el JIT al cerrar el bloque.
   u64  stallTotal  = 0;                  // estadistica del anfitrion: ciclos cobrados en total
@@ -261,8 +279,14 @@ struct CPU {
   // invitado (Count) y el reloj del video correrian a ritmos distintos -- que es exactamente
   // el bug de "dos relojes" que documenta Clocks::cyclesPerInsn. Asi que las paradas tambien
   // se traducen a ops equivalentes: 1 op = cpi256/128 ciclos de CPU.
-  auto chargeIcMiss() -> void { stallCycles += icMissCycles; stallTotal += icMissCycles; }
-  auto chargeDcMiss() -> void { stallCycles += dcMissCycles; stallTotal += dcMissCycles; }
+  auto charge16(u32 c16) -> void {
+    const u32 f = stallFrac + c16, w = f >> 4;
+    stallFrac = f & 15u; stallCycles += w; stallTotal += w;
+  }
+  auto chargeIcMiss() -> void { charge16(ic16); }
+  auto chargeDcMiss() -> void { charge16(dc16); }
+  // Escribir una victima SUCIA a RDRAM (fallo que la expulsa, o CACHE writeback/invalidate).
+  auto chargeDcWb()   -> void { if(wb16) charge16(wb16); }
 
   // --- coste de los accesos NO cacheados -------------------------------------
   // Un load a KSEG1 (o a cualquier region no cacheada) no mira la cache: va al bus y paga la
@@ -274,12 +298,13 @@ struct CPU {
   // de escritura se los queda y la CPU sigue; solo para si llega otro antes de que el anterior
   // drene. Cobrar cada store como si fuera sincrono seria inventarse una parada que el HW no
   // tiene, y falsearia al alza justo los juegos que escriben mucho en registros del RCP.
-  static auto uncachedFromEnv() -> u32;   // KESTREL_UNCACHEDCOST -> ciclos por lectura (0 = off)
-  u32  uncachedCycles = uncachedFromEnv();
+  static auto uncachedFromEnv() -> u32;   // KESTREL_UNCACHEDCOST -> 1/16 ciclo por lectura (0 = off)
+  u32  unc16 = uncachedFromEnv();
+  u32  uncachedCycles = (unc16 + 15u) >> 4;
   u64  uncachedReads  = 0;                // estadistica del anfitrion: lecturas no cacheadas
   auto chargeUncached() -> void {
     uncachedReads++;
-    stallCycles += uncachedCycles; stallTotal += uncachedCycles;
+    charge16(unc16);
   }
   // Un acceso no cacheado (KSEG1, o pagina de TLB con C=2) que aterriza en RDRAM ocupa el
   // bus igual que un relleno de linea, solo que mueve el ancho exacto del acceso y sin
@@ -496,7 +521,8 @@ struct CPU {
   // (siempre posible) mas lo mas caro que pueda hacer ella misma -- fallar en D-cache, ser un
   // acceso no cacheado, o ser un DDIV. Las tres son excluyentes entre si.
   auto stallPerOpMax() const -> u64 {
-    u64 own = dcMissCycles > uncachedCycles ? (u64)dcMissCycles : (u64)uncachedCycles;
+    const u64 dcOwn = (u64)dcMissCycles + (u64)dcWbCycles;   // fallo + victima sucia
+    u64 own = dcOwn > uncachedCycles ? dcOwn : (u64)uncachedCycles;
     if(mulDivMode >= 2 && own < 68ull) own = 68ull;    // DDIV/DDIVU, el peor de la tabla
     if(fpuMode  >= 2 && own < 57ull) own = 57ull;    // DIV.D/SQRT.D, el peor de la 7-14
     if(ilkMode  >= 2) own += 2;                      // enclavamiento de pareja + DCB

@@ -76,12 +76,12 @@ static auto detectCic(const std::vector<u8>& rom) -> CicInfo {
 auto CPU::warmBoot(u32 entryPoint) -> void {
   // El reloj de invitado no vuelve atras con el NMI: todos los plazos (VI, SI, PI, AI) estan
   // medidos en el. Count tampoco lo toca el NMI.
-  const u64 ret = retired, sc = stallCycles, so = stallOps, sr = stallOpsRem;
+  const u64 ret = retired, sc = stallCycles, so = stallOps, sr = stallOpsRem; const u32 sf = stallFrac;
   const u64 cnt = cop0[C0_Count]; const u32 cf = countFrac;
   warm = true;
   fastBoot(entryPoint);
   warm = false;
-  retired = ret; stallCycles = sc; stallOps = so; stallOpsRem = sr;
+  retired = ret; stallCycles = sc; stallOps = so; stallOpsRem = sr; stallFrac = sf;
   cop0[C0_Count] = cnt; countFrac = cf;
   // El codigo en RDRAM/IMEM acaba de reescribirse por debajo (copia del IPL3).
   if(jitCache) jitCache->clear();

@@ -10701,3 +10701,21 @@ CombinerOverflow 45.54 -> 45.41, SetPrimColor32BPP 0.79 -> 0.78. Baseline
 - Cuelgue por DPC_END durante SYNC_FULL: ya estaba (`dpcHazardCheck`). Comprobado con el
   SDK: `k64_rdp_finish` + más comandos + flush avisa sin el arreglo A1 y no avisa con él.
 - gate_quick ALL OK (systemtest threaded-jit, sm64 interp y gpurdp-jit md5 b5521b24...).
+
+## 2026-12-16 — Modelo `phys` calibrado con 97_cachebench (consola)
+
+- Cifras de consola (EverDrive, ROM del SDK c5458b97, min de 8, ciclos de CPU): alu 1,04; fallo
+  de D$ limpio 34,51; sucio 66,52 (+32 de escribir la víctima); relleno de línea de I$ 43,67;
+  sin caché 32,50. `phys` tenía I$ 48 / D$ 44 / sin caché 38 y no cobraba la víctima sucia.
+- Costes en 1/16 de ciclo con resto fraccionario (`stallFrac`, estado de invitado, savestate v24;
+  se aceptan v14..v23). Se cobra en un solo punto por camino (intérprete y JIT comparten
+  `dcMiss`/`icFill`/`dcFlush`/`uncachedRead`): víctima sucia en el fallo de D$ y en `CACHE`
+  writeback / writeback-invalidate / create-dirty-exclusive de una línea sucia (`Hit_Invalidate`
+  descarta sin escribir, sin coste). El bit dirty por línea ya existía (`DCacheLine::dirty`).
+- Un solo modelo: `KESTREL_CACHECOST=1|on` pasa a ser alias de los valores calibrados (antes
+  60 planos); `ICACHECOST`/`DCACHECOST`/`UNCACHEDCOST`/`DCWBCOST` solo sobrescriben. `validate.py`
+  PHYS = CPI 1,0 + `CACHECOST=1` + FPU/MULDIV/INTERLOCK.
+- `97_cachebench` en kestrel64 (intérprete y JIT): antes 44,00 / 44,00 / 48,00 / 38,08; ahora
+  34,50 / 66,50 / 43,67 / 32,56 (clean / dirty / i$ / uncached) contra 34,51 / 66,52 / 43,67 /
+  32,50 de la consola. SM64 60 campos en phys: CPI real 1,076 -> 1,106.
+- gate_quick phys + lock ALL OK (md5 sm64 b5521b24... sin cambios).

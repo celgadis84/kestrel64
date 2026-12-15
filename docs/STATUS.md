@@ -31,6 +31,15 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   D-caché y acceso sin caché, latencias de MULT/DIV y FPU por tabla, y enclavamientos), con
   sus perillas `KESTREL_ICACHECOST`, `DCACHECOST`, `UNCACHEDCOST`, `FPUCOST`, `MULDIVCOST` e
   `INTERLOCK`. Está apagado de fábrica y cubierto por los modos `phys` de `gate_all.sh`.
+  **Costes de caché calibrados en consola (2026-12-10, `97_cachebench`, ciclos de CPU):** fallo de
+  I$ 43,67; fallo de D$ 34,51 y +32 si la víctima está sucia (66,5; también al escribir una
+  línea sucia con `CACHE` writeback / writeback-invalidate); lectura sin caché 32,50; ALU 1,04
+  (sale solo con CPI 1,0). `phys` usa estos valores y es el ÚNICO modelo de coste de caché:
+  `KESTREL_CACHECOST=1` es un alias que activa los mismos (el plano de 60 ciclos ya no existe) y
+  las perillas `ICACHECOST`/`DCACHECOST`/`UNCACHEDCOST`/`DCWBCOST` solo sobrescriben a mano.
+  Cuándo usar cada cosa: de fábrica (sin coste, CPI 1,4) para velocidad y jugar; `phys` o
+  `CACHECOST=1` para medir tiempo de consola. Los costes llevan decimales (1/16 de ciclo, resto
+  en `stallFrac`, savestate v24).
 - **Hueco de fidelidad de velocidad (2026-12-03)**: el modelo de fábrica (fallos de caché
   gratis) sobrestima ~3x un programa de código/datos grandes. Port de un motor de PC grande (r8,
   desde savestate, en partida): 17,4 fps de fábrica, 5,2 con `KESTREL_CACHECOST=1`, 6,5 con `phys`

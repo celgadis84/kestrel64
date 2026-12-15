@@ -891,7 +891,7 @@ auto CPU::jitTryBlock() -> u32 {
     u64 pre[32]; for(int r = 0; r < 32; r++) pre[r] = gpr[r];
     u64 sHi = hi, sLo = lo, sPc = pc, sNext = nextPc;
     bool sIn = inDelay, sJb = justBranched;
-    u32 sCnt = (u32)cop0[C0_Count], sRnd = (u32)cop0[C0_Random], sFrc = countFrac, sStl = stallCycles;
+    u32 sCnt = (u32)cop0[C0_Count], sRnd = (u32)cop0[C0_Random], sFrc = countFrac, sStl = stallCycles, sSf = stallFrac;
     u64 sUnc = uncachedReads, sMdo = mulDivOps, sMds = mulDivStall, sFpo = fpuOps, sFps = fpuStall;
     u64 sIlk = ilk, sIlkH = ilkHits, sDcbH = dcbHits, sIlkS = ilkStall; u8 sDcb = dcbR; u64 sStlT = stallTotal;
     u32 Rd = blk.fn(gpr, this) & 0x7FFF'FFFFu; gpr[0] = 0;
@@ -900,7 +900,7 @@ auto CPU::jitTryBlock() -> u32 {
     // restaurar: a partir de aqui el estado del invitado es como si el bloque no hubiera corrido
     for(int r = 0; r < 32; r++) gpr[r] = pre[r];
     hi = sHi; lo = sLo; pc = sPc; nextPc = sNext; inDelay = sIn; justBranched = sJb;
-    cop0[C0_Count] = sCnt; cop0[C0_Random] = sRnd; countFrac = sFrc; stallCycles = sStl; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps;
+    cop0[C0_Count] = sCnt; cop0[C0_Random] = sRnd; countFrac = sFrc; stallCycles = sStl; stallFrac = sSf; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps;
     // El bloque lleva su propia guardia (presupuesto, MI, temporizador): cuando no pasa
     // vuelve con 0 ops SIN haber ejecutado nada. Compararlo entonces contra K pasos del
     // interprete acusa al JIT de un fallo que no ha cometido -- es el harness el que no ha
@@ -938,7 +938,7 @@ auto CPU::jitTryBlock() -> u32 {
   if((brdiff && blk.hasBranch && !blk.hasMem && !blk.hasTrap) || (brdiffPhys && phys == brdiffPhys)) {
     u64 sg[32]; for(int r = 0; r < 32; r++) sg[r] = gpr[r];
     u64 sPc = pc, sNext = nextPc; bool sIn = inDelay, sJb = justBranched;
-    u32 sCnt = (u32)cop0[C0_Count], sRnd = (u32)cop0[C0_Random], sFrc = countFrac, sStl = stallCycles;
+    u32 sCnt = (u32)cop0[C0_Count], sRnd = (u32)cop0[C0_Random], sFrc = countFrac, sStl = stallCycles, sSf = stallFrac;
     u64 sUnc = uncachedReads, sMdo = mulDivOps, sMds = mulDivStall, sFpo = fpuOps, sFps = fpuStall;
     // Con BRDIFF_PHYS tambien se compara la RDRAM: un bloque puede dejar los gpr identicos y
     // escribir mal (dato o direccion), que es justo lo que hace un prologo de handler.
@@ -957,14 +957,14 @@ auto CPU::jitTryBlock() -> u32 {
     u64 iG[32]; for(int r = 0; r < 32; r++) iG[r] = gpr[r];
     u64 iPc = pc, iNext = nextPc;
     bool iIn = inDelay, iJb = justBranched;
-    u32 iCnt = (u32)cop0[C0_Count], iRnd = (u32)cop0[C0_Random], iFrc = countFrac, iStl = stallCycles;
+    u32 iCnt = (u32)cop0[C0_Count], iRnd = (u32)cop0[C0_Random], iFrc = countFrac, iStl = stallCycles, iSf = stallFrac;
     u64 iUnc = uncachedReads, iMdo = mulDivOps, iMds = mulDivStall, iFpo = fpuOps, iFps = fpuStall;
     u64 iIlk = ilk, iIlkH = ilkHits, iDcbH = dcbHits, iIlkS = ilkStall; u8 iDcb = dcbR; u64 iStlT = stallTotal;
     // restaura y corre el bloque
     ilk = sIlk; dcbR = sDcb; ilkHits = sIlkH; dcbHits = sDcbH; ilkStall = sIlkS; stallTotal = sStlT;
     for(int r = 0; r < 32; r++) gpr[r] = sg[r];
     pc = sPc; nextPc = sNext; inDelay = sIn; justBranched = sJb;
-    cop0[C0_Count] = sCnt; cop0[C0_Random] = sRnd; countFrac = sFrc; stallCycles = sStl; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps;
+    cop0[C0_Count] = sCnt; cop0[C0_Random] = sRnd; countFrac = sFrc; stallCycles = sStl; stallFrac = sSf; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps;
     u32 Rr = blk.fn(gpr, this); gpr[0] = 0;
     u32 Rops = Rr & 0x7FFF'FFFFu; bool isCtrl = (Rr & 0x8000'0000u) != 0;
     if(!isCtrl) { pc = sPc + 4 * Rops; nextPc = pc + 4; }  // bail: avance secuencial
@@ -972,7 +972,7 @@ auto CPU::jitTryBlock() -> u32 {
     if(!isCtrl && Rops != K) {
       for(int r = 0; r < 32; r++) gpr[r] = iG[r];
       pc = iPc; nextPc = iNext; inDelay = iIn; justBranched = iJb;
-      cop0[C0_Count] = iCnt; cop0[C0_Random] = iRnd; countFrac = iFrc; stallCycles = iStl; uncachedReads = iUnc; mulDivOps = iMdo; mulDivStall = iMds; fpuOps = iFpo; fpuStall = iFps;
+      cop0[C0_Count] = iCnt; cop0[C0_Random] = iRnd; countFrac = iFrc; stallCycles = iStl; stallFrac = iSf; uncachedReads = iUnc; mulDivOps = iMdo; mulDivStall = iMds; fpuOps = iFpo; fpuStall = iFps;
       ilk = iIlk; dcbR = iDcb; ilkHits = iIlkH; dcbHits = iDcbH; ilkStall = iIlkS; stallTotal = iStlT;
       return K;                                  // manda el interprete, ya avanzado arriba
     }
@@ -1006,7 +1006,7 @@ auto CPU::jitTryBlock() -> u32 {
                      (unsigned long long)iG[r], (unsigned long long)gpr[r]);
       halt("brdiff mismatch");
     }
-    retired += Rops; countFrac = sFrc; stallCycles = sStl; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps; cop0[C0_Count] = sCnt;
+    retired += Rops; countFrac = sFrc; stallCycles = sStl; stallFrac = sSf; uncachedReads = sUnc; mulDivOps = sMdo; mulDivStall = sMds; fpuOps = sFpo; fpuStall = sFps; cop0[C0_Count] = sCnt;
     if(countAdd(countTicks(Rops))) timerIntr = true;
     cc->hits += Rops; return Rops;
   }

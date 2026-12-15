@@ -76,27 +76,42 @@ auto CPU::cpiFromEnv() -> u32 {
   return v;
 }
 
-// KESTREL_CACHECOST: ciclos de CPU que cuesta rellenar UNA linea de cache primaria desde
-// RDRAM. n64brew mide ~640 ns de latencia aleatoria en el RDRAM del N64, que a 93,75 MHz son
-// ~60 ciclos; ese es el valor que documenta CLAUDE.md y el que sale al pedir "1" o "on".
+// Coste de los fallos de cache: UN solo modelo, el calibrado en consola con 97_cachebench
+// (ver kIcCalib16 & co. en cpu.hpp). KESTREL_CACHECOST=1|on es un alias que lo activa (el
+// antiguo modelo plano de 60 ciclos ya no existe); un numero en KESTREL_CACHECOST o en
+// KESTREL_ICACHECOST/DCACHECOST/UNCACHEDCOST fija ese coste en ciclos (admite decimales).
+// Valores internos en 1/16 de ciclo.
 //
 // Por que sigue apagado de fabrica: el CPI de 1,4 que hay hoy (kCpiDefault256) NO es el CPI de
 // canalizacion del VR4300, es un CPI *efectivo* medido sobre juegos reales -- o sea, ya lleva
 // dentro el coste medio de los fallos, promediado. Encender esto sin bajar antes el CPI base a
 // la canalizacion pura contaria la penalizacion DOS veces y el juego iria al ralenti. La
 // recalibracion (CPI base + presupuesto de campo) va aparte y se mide, no se adivina.
-auto CPU::missFromEnv(const char* own) -> u32 {
+static auto costToken(const char* own) -> const char* {
+  const char* e = own ? std::getenv(own) : nullptr;
+  if(!e || !*e) e = std::getenv("KESTREL_CACHECOST");
+  return (e && *e) ? e : nullptr;
+}
+static auto costParse16(const char* e, u32 calib16) -> u32 {
+  if(!e) return 0u;
+  if(!std::strcmp(e, "0") || !std::strcmp(e, "off")) return 0u;
+  if(!std::strcmp(e, "1") || !std::strcmp(e, "on"))  return calib16;
+  double d = std::strtod(e, nullptr);
+  if(!(d > 0.0)) return 0u;
+  if(d > 1024.0) d = 1024.0;               // cota de cordura: countTicksMax multiplica por esto
+  return (u32)(d * 16.0 + 0.5);
+}
+auto CPU::missFromEnv(const char* own, u32 calib16) -> u32 {
   // Sin static: se llama dos veces (I y D) con perillas distintas. Solo corre al construir.
-  {
-    const char* e = std::getenv(own);
-    if(!e || !*e) e = std::getenv("KESTREL_CACHECOST");
-    if(!e || !*e) return 0u;
-    if(!std::strcmp(e, "0") || !std::strcmp(e, "off")) return 0u;
-    if(!std::strcmp(e, "1") || !std::strcmp(e, "on"))  return 60u;   // ~640 ns @ 93,75 MHz
-    unsigned long n = std::strtoul(e, nullptr, 0);
-    if(n > 1024) n = 1024;                 // cota de cordura: countTicksMax multiplica por esto
-    return (u32)n;
-  }
+  return costParse16(costToken(own), calib16);
+}
+// Victima sucia: +32 ciclos solo si el coste de D$ viene del modelo calibrado ("1"/"on");
+// con un numero a mano el usuario manda y no se anade nada. KESTREL_DCWBCOST lo pisa.
+auto CPU::wbFromEnv(const char* own) -> u32 {
+  if(const char* w = std::getenv("KESTREL_DCWBCOST"); w && *w) return costParse16(w, kWbCalib16) ;
+  const char* e = costToken(own);
+  if(e && (!std::strcmp(e, "1") || !std::strcmp(e, "on"))) return kWbCalib16;
+  return 0u;
 }
 
 // Ciclos que cuesta UNA lectura no cacheada. Misma latencia de RDRAM que un fallo de cache
@@ -104,15 +119,7 @@ auto CPU::missFromEnv(const char* own) -> u32 {
 // KSEG1 son fenomenos distintos y hay que poder medirlos por separado. Apagado de fabrica
 // por el mismo motivo que KESTREL_CACHECOST -- el CPI por defecto ya lleva dentro la media.
 auto CPU::uncachedFromEnv() -> u32 {
-  static const u32 v = [] {
-    const char* e = std::getenv("KESTREL_UNCACHEDCOST");
-    if(!e || !*e) return 0u;
-    if(!std::strcmp(e, "0") || !std::strcmp(e, "off")) return 0u;
-    if(!std::strcmp(e, "1") || !std::strcmp(e, "on"))  return 60u;   // ~640 ns @ 93,75 MHz
-    unsigned long n = std::strtoul(e, nullptr, 0);
-    if(n > 1024) n = 1024;                 // misma cota de cordura: countTicksMax multiplica
-    return (u32)n;
-  }();
+  static const u32 v = [] { return costParse16(costToken("KESTREL_UNCACHEDCOST"), kUncCalib16); }();
   return v;
 }
 
@@ -186,6 +193,7 @@ auto CPU::reset() -> void {
   cop0[C0_Compare]= 0;
   countFrac = 0;
   stallCycles = 0;          // resto de paradas: estado de invitado, como countFrac
+  stallFrac = 0;
   stallOps = 0; stallOpsRem = 0;
   uncachedReads = 0; ramCpuBytes = 0; mulDivOps = 0; mulDivStall = 0;
   fpuOps = 0; fpuStall = 0; fpuNested = 0;
@@ -299,6 +307,7 @@ auto CPU::dcFlush(u32 idx) -> void {
   DCacheLine& l = dcache[idx];
   if(!l.valid() || !l.dirty) return;
   ramCpuBytes += 16;
+  chargeDcWb();   // CACHE writeback / writeback-invalidate / create-dirty de una linea sucia
   u32 tag = l.ptag();
   // Unica via por la que un store CACHEADO llega a RDRAM, o sea el unico punto en el que la
   // CPU puede ensenarle al RSP un byte de su futuro. Ver Memory::cpuRamWrBarrier.
@@ -334,6 +343,7 @@ auto CPU::dcMiss(u32 idx, u32 base) -> void {
   mem->dmaSettle(base, (u64)base + 16);
   if(l.dirty && l.valid()) {
     ramCpuBytes += 16;               // ... mas el volcado de la vieja
+    chargeDcWb();                    // expulsar una victima sucia cuesta su escritura a RDRAM
     u32 tag = l.ptag();
     mem->dmaSettle(tag, (u64)tag + 16);
     wrtag::mark(tag, wrtag::kDcache, (u32)pc, false);

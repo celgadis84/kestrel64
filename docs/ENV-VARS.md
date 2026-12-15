@@ -215,7 +215,7 @@ escribe el lanzador grafico `tools/launcher/run_launcher.cmd`.
 
 ## Añadidas 2026-10-23 (existían en código sin documentar aquí)
 
-- `KESTREL_CACHECOST=1` — cobra fallos de I$/D$ (60 ciclos, como HW). Default 0 = fallos gratis. Obligatorio para medir el port PSX.
+- `KESTREL_CACHECOST=1|on` — ALIAS que activa los costes de cache del modelo `phys` calibrado en consola (`97_cachebench`, 2026-12-10): fallo de I$ 43,67 ciclos, fallo de D$ 34,51 (+32 si expulsa una linea sucia, 66,5 en total) y lectura sin cache 32,50. NO existe ya un segundo modelo plano de 60 ciclos. Un numero (`KESTREL_CACHECOST=44`) fija ese coste en ciclos (decimales admitidos) para I, D y sin cache, sin victima sucia (modo antiguo a mano). Default 0 = fallos gratis (CPI plano de 1,4, rapido; no es un modo de medida). Obligatorio para medir el port PSX; para medir el CPI fisico completo usar `phys` (`KESTREL_CPI=1.0 KESTREL_CACHECOST=1 KESTREL_FPUCOST=block KESTREL_MULDIVCOST=1 KESTREL_INTERLOCK=on`, con CPI 1,0 el `97_cachebench` mide alu 1,04 como la consola). Detalle: `docs/STATUS.md` (Modelo de ciclos).
 - `KESTREL_RDPCOST_Z=0` — apaga la sombra de z del paseo solo-coste del RDP (los pixeles vuelven a cobrarse todos como escritos). Default 1: la sombra se aprende de los FILL de 16 bits y del propio Z_UPD, y no viaja en los savestates.
 - `KESTREL_RSP_TIMING=1` — modelo de ciclos del pipeline RSP; `profile_rsp metric=cycles|stalls` y `rsp_registers().timing` por MCP.
 - `KESTREL_TELEMETRY_PORT` — lo lee solo el puente Python `tools/mcp/kestrel_mcp.py` (y los smoke `dbg_smoke.py`/`debugger_smoke.py`), default 9128. El emulador NO la lee: su puerto se fija con `--port <n>` (`src/main.cpp`, default 9128).
@@ -355,9 +355,10 @@ Convencion: salvo que se diga otra cosa, una variable "de presencia" se activa c
 
 ### Coste y reloj guest
 
-- `KESTREL_DCACHECOST=<n|on|off>` / `KESTREL_ICACHECOST=<n|on|off>` — coste de fallo por cache; `0`/`off` = 0, `1`/`on` = 60 ciclos, otro numero hasta 1024. Si faltan, valen `KESTREL_CACHECOST`.
+- `KESTREL_DCACHECOST=<n|on|off>` / `KESTREL_ICACHECOST=<n|on|off>` — solo SOBRESCRIBEN a mano el coste de fallo de cada cache del modelo calibrado; `0`/`off` = 0, `1`/`on` = valor calibrado (D$ 34,51 + 32 de victima sucia, I$ 43,67), otro numero = ciclos (decimales admitidos, hasta 1024; con numero no se cobra victima sucia salvo `KESTREL_DCWBCOST`). Si faltan, valen `KESTREL_CACHECOST`. Los costes se guardan en 1/16 de ciclo con el resto arrastrado (`stallFrac`, savestate v24).
+- `KESTREL_DCWBCOST=<n|on|off>` — ciclos extra por escribir a RDRAM una linea de D$ SUCIA al expulsarla (fallo) o con `CACHE` writeback / writeback-invalidate / create-dirty-exclusive. Por defecto 32 con el modelo calibrado (`1`/`on`), 0 con un numero a mano.
 - `KESTREL_ITRACE=<fichero>` — traza de lineas de la I-cache entre `prof.start` y `prof.stop` (interprete, `KESTREL_JIT=0`): cada vez que el fetch pasa a otra linea de 32 bytes apunta `phys >> 5` (u32 LE); al `prof.stop` escribe el fichero. `KESTREL_ITRACE_MAX=<n>` tope de entradas (64 M por defecto). Sirve para simular la I-cache con otra colocacion del codigo sin volver a correr la ROM.
-- `KESTREL_UNCACHEDCOST=<n|on|off>` — ciclos por lectura no cacheada (KSEG1); mismos valores (1 = 60, max 1024). Default 0.
+- `KESTREL_UNCACHEDCOST=<n|on|off>` — ciclos por lectura no cacheada (KSEG1); `1`/`on` = 32,50 (calibrado), numero = ciclos (decimales, max 1024). Si falta, vale `KESTREL_CACHECOST`. Default 0.
 - `KESTREL_FPUCOST` / `KESTREL_INTERLOCK` / `KESTREL_MULDIVCOST` — coste de FPU / interlocks / mul-div: `stat` cuenta sin cobrar, `0`/`off` apaga, otro valor cobra (FPUCOST admite ademas `block`). Default 0.
 - `KESTREL_STALLCLOCK=0|off|vi|cart` — si las esperas cuentan como tiempo guest: `0`/`off` ninguna, `vi` solo VI, `cart` solo plazos PI/SI. Default ambas.
 - `KESTREL_RDPCOST=0` — apaga el modelo de coste del RDP (A/B).

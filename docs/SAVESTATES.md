@@ -90,3 +90,5 @@ Pasa con interprete y con `KESTREL_JIT=1`.
     [4] sigue corriendo tras cargar
     [5] estado de Threaded cargado en Lockstep: identico y corriendo
     ALL PASS
+
+**Version de CPU (2026-12-16):** el formato global va por v24: la CPU guarda `stallFrac` (resto de las paradas de cache en 1/16 de ciclo, costes calibrados con decimales). Se aceptan v14..v23.
