@@ -154,6 +154,15 @@ int main(int argc, char** argv) {
     std::string a = argv[i];
     if(a == "--port" && i + 1 < argc) { port = (kestrel::u16)std::atoi(argv[++i]); }
     else if(a == "--run") { freeRun = true; }  // start unpaused (default: paused for stepping)
+    // USB del flashcart emulado <-> UDP con el protocolo de N64-NetLib (docs/FLASHCART-SD.md).
+    // Lo lee Memory::attachSdCard; sin la opcion ni KESTREL_NET no existe nada de esto.
+    else if(a == "--net" && i + 1 < argc) {
+#ifdef _WIN32
+      _putenv_s("KESTREL_NET", argv[++i]);
+#else
+      setenv("KESTREL_NET", argv[++i], 1);
+#endif
+    }
     // Map de GNU ld del invitado: prof.cpu / cpu.disasm / sym.lookup dan funcion+off
     else if(a == "--symbols" && i + 1 < argc) {
       std::string err;
@@ -225,6 +234,7 @@ int main(int argc, char** argv) {
       std::printf("kestrel64 %s\nusage: %s <rom> [--port N] [--run|--play]\n"
                   "  --run   sin pausa y sin ventana (lote: gates, bench)\n"
                   "  --play  sin pausa y con ventana (uso normal; implicito al abrir desde el Explorador)\n"
+                  "  --net host:puerto  USB del flashcart <-> UDP (protocolo N64-NetLib; ver docs/FLASHCART-SD.md)\n"
                   "  --library  abre la biblioteca de ROMs (carrusel de caratulas)\n"
                   "  --pgo-capture  graba perfil de PGO jugando (solo binario instrumentado)\n",
                   kestrel::System::kVersion, argv[0]);

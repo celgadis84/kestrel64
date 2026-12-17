@@ -52,3 +52,37 @@ Registros en `0x1FFF0000` (protocolo del firmware SC64 v2, tal como lo usa libca
 Codigo: `src/core/sdcard.hpp` (tarjeta: imagen o FAT32 virtual), `Memory::sc*` y
 `attachSdCard` en `src/core/memory.cpp` (registros, comandos, ramales en
 `cartRead`/`cartWrite`/`piDma`).
+
+## USB y red (NetLib)
+
+El SC64 emulado tambien tiene el USB. Sin red, `USB_WRITE` ('M') guarda los paquetes (orden
+`usb.log`, `KESTREL_USB=1` para el texto) y `USB_READ_STATUS` ('u') dice "nada pendiente".
+Con `--net host:puerto` (o `KESTREL_NET`) el USB se une a un socket UDP y kestrel64 hace de
+**cliente de PC de N64-NetLib** (github.com/buu342/N64-NetLib, WTFPL):
+
+```
+ROM --USB tipo 0x27--> kestrel64 --UDP--> servidor NetLib
+ROM <--'u' + 'm'------ kestrel64 <--UDP-- servidor NetLib
+```
+
+- Consola -> PC: un `USB_WRITE` de tipo `0x27` es un paquete NetLib (cabecera "NLP" de 18 bytes +
+  datos). kestrel64 le pone numero de secuencia, ack y mapa de acks (estado de secuencia como el
+  `UDPHandler` del cliente real: numeros de 16 bits con vuelta, 16 acks por paquete, historial
+  de 18, ack explicito con un paquete de tipo 0) y lo manda por UDP. El tipo `0x05` (latido de
+  UNFLoader: protocolo 2, latido 1) se lee y se anota; el texto (tipo 1) sigue yendo a `usb.log`.
+- PC -> consola: cada datagrama NetLib nuevo entra en una cola (1024 paquetes). `USB_READ_STATUS`
+  ('u') devuelve `DATA0` = tipo (bits 7..0; bit 31 = ocupado, nunca) y `DATA1` = longitud, como lo
+  decodifica la libreria USB de UNFLoader; `USB_READ` ('m', `DATA0` = direccion, `DATA1` = bytes)
+  copia el paquete al buffer de 8 KiB o a la SDRAM y lo saca de la cola. Un duplicado fiable, un
+  paquete malformado o de version mayor que 1 no llegan a la consola.
+- Solo habla con la direccion del servidor (el resto de datagramas se ignoran). Los paquetes
+  "S64" del navegador de servidores no se tocan.
+- Dos diferencias con el cliente real, ambas locales: un paquete NO fiable no toca el estado de
+  secuencia (la wiki de NetLib lo manda; el cliente real si lo toca), y el reenvio de lo fiable que
+  manda la consola es opcional (`KESTREL_NET_RESEND=1`; el cliente real no reenvia nada en juego).
+- Coste: apagado = un puntero nulo comprobado en los comandos 'M', 'u' y 'm'. Encendido, cada
+  `USB_READ_STATUS` hace un `recvfrom` sin bloqueo.
+
+Codigo: `src/core/cartnet.{hpp,cpp}` y los ramales en `Memory::scCommand`. Prueba con varias
+instancias: `kestrel64-sdk/tools/k64netsim.py` (guia `docs/NET.md` del SDK).
+Limite: la cola y los numeros de secuencia no viajan en los savestates.
