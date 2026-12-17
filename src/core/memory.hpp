@@ -1423,6 +1423,7 @@ public:
   std::string     sdPath;                // carpeta o imagen; se abre en el primer SD init
   bool            sdTried = false;
   bool            scOn = false;          // hay SummerCart64 en el bus
+  class CartNet*  cartNet = nullptr;     // USB <-> UDP de NetLib (--net / KESTREL_NET); nullptr = apagado
   auto attachSdCard(const std::string& romPath) -> void;
   u32             scKey = 0;             // fase de la secuencia de llave: 0, 1 (_UNL), 2 (abierto)
   u32             scData0 = 0, scData1 = 0;

@@ -54,6 +54,7 @@ add_executable(kestrel64
   src/cpu/jit_compile.cpp
   src/cpu/jit_run.cpp
   src/net/tcp.cpp
+  src/core/cartnet.cpp
   src/net/netplay.cpp
   src/net/relay.cpp
   src/net/upnp.cpp

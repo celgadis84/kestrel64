@@ -2,6 +2,7 @@
 // Split out of memory.cpp; shared internals live in memory_internal.hpp.
 #include "memory.hpp"
 #include "memory_internal.hpp"
+#include "cartnet.hpp"
 #include "archive.hpp"
 #include "../net/netplay.hpp"
 #include "runtime.hpp"
@@ -393,8 +394,17 @@ auto Memory::flashCommand(u32 cmd) -> void {
 auto Memory::attachSdCard(const std::string& romPath) -> void {
   scOn = false; sdTried = false; scKey = 0; scSdInit = false; scRomWrite = false; scSwap = false;
   sd.close();
+  delete cartNet;
+  cartNet = CartNet::fromEnv();            // --net host:port / KESTREL_NET; apagado = nullptr, sin coste
   const char* env = std::getenv("KESTREL_SD");
-  if(env && std::string(env) == "0") return;
+  if(env && std::string(env) == "0") {
+    if(!cartNet) return;
+    sdTried = true;                        // sin tarjeta, pero con SC64 para el USB de la red
+    scOn = true;
+    scBuf.assign(kScBufSz, 0);
+    rom.reserve(kScSdram);
+    return;
+  }
   if(env && *env) sdPath = env;
   else {
     const auto slash = romPath.find_last_of("/\\");
@@ -527,6 +537,11 @@ auto Memory::scCommand(u32 cmd) -> void {
         pkt.push_back((char)*p);
       }
       if(scErr) break;
+      if(cartNet && CartNet::handles(type)) {          // NetLib por USB (tipo 0x27) y su latido (tipo 5)
+        { std::lock_guard<std::mutex> lk(usbMx); usbPackets++; usbBytes += len; usbLastType = type; }
+        cartNet->fromConsole((u8)type, reinterpret_cast<const u8*>(pkt.data()), (u32)pkt.size());
+        break;
+      }
       // Trama del SDK (k64/usb.h): 'K64' + tipo + longitud BE de 32 bits + datos. Si llega
       // envuelta asi se desenvuelve; si no, el paquete es el dato tal cual.
       u32 t = type;
@@ -547,7 +562,22 @@ auto Memory::scCommand(u32 cmd) -> void {
       break;
     }
     case 'U': scData0 = 0; break;           // USB_WRITE_STATUS: bit31 = ocupado -> nunca
-    case 'u': scData0 = 0; scData1 = 0; break;   // USB_READ_STATUS: nada pendiente
+    case 'u': {                             // USB_READ_STATUS: DATA0 = tipo (bit31 = ocupado), DATA1 = longitud
+      u8 t = 0; u32 n = 0;
+      if(cartNet && cartNet->pending(t, n)) { scData0 = t; scData1 = n; }
+      else { scData0 = 0; scData1 = 0; }
+      break;
+    }
+    case 'm': {                             // USB_READ: DATA0 = direccion, DATA1 = bytes; consume el paquete anunciado
+      std::vector<u8> p;
+      if(!cartNet || !cartNet->take(p)) { scErr = true; break; }
+      for(u32 i = 0; i < scData1 && i < p.size(); i++) {
+        u8* d = scBufAt(scData0 + i);
+        if(!d) { scErr = true; break; }
+        *d = p[i];
+      }
+      break;
+    }
     default: scErr = true; break;
   }
 }
