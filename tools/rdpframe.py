@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mcp
 ap = argparse.ArgumentParser()
 ap.add_argument('rom')
 ap.add_argument('--frames', type=int, default=300)
+ap.add_argument('--state', type=int, help='savestate slot (next to the ROM) loaded first; then --frames fields and the recording')
 ap.add_argument('--sym', nargs=3, metavar=('MAP', 'SYMBOL', 'VALUE'))
 ap.add_argument('--poke', nargs=3, metavar=('MAP', 'SYMBOL', 'VALUE'))
 ap.add_argument('--dump')
@@ -117,6 +118,9 @@ try:
         try:
             if k.emu_status() is not None: break
         except Exception: time.sleep(0.25)
+    if a_.state is not None:
+        k.state_load(a_.state)
+        addr = None
     if addr is None:
         k.frame_advance(a_.frames, timeout_ms=600000)
     # RAM garbage before .bss is cleared can read >= VALUE: only accept VALUE..VALUE+0xFFFF
