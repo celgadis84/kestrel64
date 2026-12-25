@@ -137,10 +137,17 @@ VER=$(sed -n 's/.*kVersion = "\([^"]*\)".*/\1/p' src/core/system.hpp | head -1)
 # recogia el del paquete anterior. Sin esto un zip suelto en un escritorio no dice de que
 # commit salio ni si el arbol estaba sucio, que es justo lo que se pregunta cuando llega un
 # fallo de fuera. El md5 es el del fichero ya empaquetado, no el del arbol de build.
+# El shell MSYS2 del runner no trae git: ahi el commit lo da GITHUB_SHA. "sucio" solo se
+# dice si git ha podido mirarlo.
+if COMMIT=$(git rev-parse --short HEAD 2>/dev/null); then
+  git diff --quiet 2>/dev/null || COMMIT="$COMMIT (arbol sucio)"
+else
+  COMMIT=$(printf '%.7s' "${GITHUB_SHA:-?}")
+fi
 {
   echo "kestrel64 $VER"
   echo "fecha:   $(date '+%Y-%m-%d %H:%M:%S')"
-  echo "commit:  $(git rev-parse --short HEAD 2>/dev/null || echo '?')$(git diff --quiet 2>/dev/null || echo ' (arbol sucio)')"
+  echo "commit:  $COMMIT"
   echo "backend: $(cat "$OUT/kestrel64.build" 2>/dev/null || echo '?')"
   for f in kestrel64.exe kestrel64-gui.exe; do
     [ -f "$OUT/$f" ] && echo "md5:     $(cd "$OUT" && md5sum "$f")"
