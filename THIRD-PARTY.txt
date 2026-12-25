@@ -1,7 +1,7 @@
 kestrel64 -- avisos de terceros
 ================================
 
-kestrel64 esta bajo licencia MIT, Copyright (c) 2026 celgadis84; el texto completo
+kestrel64 esta bajo licencia MIT, Copyright (c) 2026 Celgasoft; el texto completo
 esta en el fichero LICENSE junto a este.
 
 Los ejecutables que se distribuyen (`kestrel64.exe`, `kestrel64-soft.exe`) se enlazan
