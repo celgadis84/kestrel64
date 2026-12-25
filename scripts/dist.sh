@@ -66,11 +66,15 @@ fi
 # dependencia del toolchain que el usuario final no tiene: se copia. Lo que cuelga de
 # C:\WINDOWS (kernel32, ws2_32, winmm y sobre todo vulkan-1.dll, que instala el driver de
 # la GPU) NO se copia: llevarse la vulkan-1.dll de esta maquina romperia otras.
+# La ruta se compara en minusculas: aqui ldd dice /c/WINDOWS y en el runner de GitHub
+# /c/Windows; comparada tal cual, el zip de la 0.1.0 se llevo 37 DLL del sistema.
+from_windows() {
+  case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in /[a-z]/windows/*|"") return 0 ;; esac
+  return 1
+}
 for e in "$EXE"; do
   ldd "$e" | while read -r name arrow path rest; do
-    case "$path" in
-      /c/WINDOWS/*|/C/WINDOWS/*|"") continue ;;
-    esac
+    from_windows "$path" && continue
     [ -f "$path" ] || continue
     [ -f "$OUT/$name" ] && continue
     cp -u "$path" "$OUT/"
@@ -85,9 +89,7 @@ for i in 1 2 3; do
   for d in "$OUT"/*.dll; do
     [ -f "$d" ] || continue
     ldd "$d" | while read -r name arrow path rest; do
-      case "$path" in
-        /c/WINDOWS/*|/C/WINDOWS/*|"") continue ;;
-      esac
+      from_windows "$path" && continue
       [ -f "$path" ] || continue
       [ -f "$OUT/$name" ] && continue
       cp "$path" "$OUT/"; echo "  + $name (indirecta)"
