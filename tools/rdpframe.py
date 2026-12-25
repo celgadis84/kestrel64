@@ -23,6 +23,7 @@ ap.add_argument('--top', type=int, default=15)
 ap.add_argument('--rec', type=int, default=8, help='VI fields to record (slow games need more than one frame time)')
 ap.add_argument('--stall', type=float, default=60, help='host seconds without SYMBOL moving = hang/crash: abort')
 ap.add_argument('--pad', nargs=2, metavar=('BUTTONS', 'AT'), help='hold BUTTONS + stick up once SYMBOL >= AT (games that need input)')
+ap.add_argument('--stick-y', type=int, default=80, help='stick Y held with --pad (0 = centred)')
 ap.add_argument('--log', help='emulator stdout (default: next to --dump, or the temp dir)')
 ap.add_argument('--exe', default=os.environ.get('KESTREL_EXE', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build-static', 'kestrel64.exe')))
 a_ = ap.parse_args()
@@ -136,7 +137,7 @@ try:
             except Exception: pass
             sys.exit('ABORT: %s\n  log %s\n  screen %s' % (why, logpath, shot))
         if a_.pad and not padded and v >= int(a_.pad[1], 0) and v < gf + 0x10000:
-            k.controller_set(buttons=a_.pad[0], stick_y=80, polls=-1)
+            k.controller_set(buttons=a_.pad[0], stick_y=a_.stick_y, polls=-1)
             padded = True
         k.frame_advance(10, timeout_ms=600000)
         if ea is not None: k.write_memory('rdram', ea, '%02x' % (int(a_.poke[2], 0) & 0xFF))
