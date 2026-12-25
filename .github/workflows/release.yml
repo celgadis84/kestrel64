@@ -79,16 +79,18 @@ jobs:
 
       # Los DOS arboles, los dos estaticos: el paquete lleva GPU-RDP (con SoftRDP dentro) y
       # el SoftRDP puro queda como oraculo determinista.
+      # BUILD_LOCAL=OFF es obligatorio: con -march=native el exe queda atado a la CPU del
+      # runner (el de la 0.1.0 muere con "illegal instruction" en CPU mas antiguas).
       - name: build (GPU-RDP, estatico)
         run: |
           cmake -S . -B build-gpu-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-                -DKESTREL_GPU=ON -DKESTREL_STATIC=ON
+                -DKESTREL_GPU=ON -DKESTREL_STATIC=ON -DKESTREL_BUILD_LOCAL=OFF
           cmake --build build-gpu-static -j4
 
       - name: build (SoftRDP, estatico)
         run: |
           cmake -S . -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release \
-                -DKESTREL_STATIC=ON
+                -DKESTREL_STATIC=ON -DKESTREL_BUILD_LOCAL=OFF
           cmake --build build-static -j4
 
       # Lo unico que el runner PUEDE validar: las seis pruebas que no cargan ninguna ROM.
@@ -107,6 +109,8 @@ jobs:
         run: |
           export PY="$(cygpath -u "$PY_WIN")"
           sh scripts/dist.sh build-gpu-static dist
+          # Build estatico: cualquier DLL en el paquete es del sistema del runner.
+          if ls dist/*.dll 2>/dev/null; then echo "::error::DLL en un paquete estatico"; exit 1; fi
           # Aviso honesto DENTRO del paquete: esto no ha pasado las puertas.
           {
             echo ""
