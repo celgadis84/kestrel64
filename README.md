@@ -64,7 +64,7 @@ worked, what regressed and what was reverted lives in `docs/history/STATUS-2026.
 | **RDP** | **GPU-RDP** (own, Vulkan compute, default) and own SoftRDP rasterizer, bit-identical (CPU oracle; fill/shade/texture triangles, z-buffer, texrects, all tile modes, combiner, blender, TLUT, 4-bit, YUV, coverage/AA subsamples) |
 | **RDP timing** | GCLK cost model per span, DPC counters, SYNC_FULL fence semantics, FIFO backpressure |
 | **VI / video** | Real scanout clock, filters, scaling/aspect, GLFW window, framebuffer capture |
-| **Audio** | AI DAC model + host sink (waveOut), audible in all supported games |
+| **Audio** | AI DAC model + host sink (waveOut on Windows, miniaudio elsewhere), audible in all supported games |
 | **Peripherals** | PIF/joybus, four controllers, Controller Pak (`.mpk`), Rumble/Transfer dialog, EEPROM 4k/16k, SRAM 256k/768k, FlashRAM |
 | **Player features** | Save states, rewind, TAS movies (`.k64m`), GameShark cheats, overclock per clock domain, graphical launcher + installer |
 | **Introspection** | Telemetry/MCP server, host sampling profiler, guest hot-path profiler, event ring, write tags, corruption canaries |
@@ -78,6 +78,12 @@ notes in
 `docs/VI-CLOCK.md`, `docs/GPU-RDP.md`, and the rest of `docs/`.
 
 ## Build
+
+Windows and Linux x86-64 are supported; macOS x86-64 builds from the same sources but is untested
+(no native ARM64 yet: Apple Silicon needs Rosetta 2). Per-platform status:
+[`docs/MULTIPLATAFORMA.md`](docs/MULTIPLATAFORMA.md).
+
+### Windows
 
 Toolchain is clang from MSYS2 CLANG64; the build is CMake + Ninja.
 
@@ -96,10 +102,25 @@ cmake --build build-gpu -j8
 
 `-DKESTREL_STATIC=ON` produces a self-contained `.exe` (libc++/GLFW linked in).
 
+### Linux / macOS
+
+Ubuntu 24.04 packages: `clang-18 lld-18 llvm-18 libc++-18-dev libc++abi-18-dev ninja-build cmake
+glslang-tools libglfw3-dev`. macOS (Homebrew): `ninja glslang glfw`, plus `vulkan-loader molten-vk`
+for GPU-RDP, and drop the last four flags.
+
+```bash
+cmake -B build-gpu -G Ninja -DCMAKE_BUILD_TYPE=Release -DKESTREL_GPU=ON -DKESTREL_BUILD_LOCAL=OFF \
+      -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+      -DCMAKE_CXX_FLAGS=-stdlib=libc++ -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
+cmake --build build-gpu
+sh scripts/dist_unix.sh build-gpu     # portable .tar.gz
+```
+
 ## Run
 
 ```bash
 build-gpu/kestrel64.exe game.z64 --run       # free-run; without --run it starts paused
+build-gpu/kestrel64 game.z64 --play          # Linux / macOS; --library opens the ROM library
 ```
 
 Behaviour is driven by `KESTREL_*` environment variables — the full, annotated list lives
@@ -186,6 +207,7 @@ code is therefore *in* the binary:
 | Component | License |
 |---|---|
 | `third_party/rdp-luts/` (blender divider table from parallel-rdp) — Themaister | MIT |
+| `third_party/miniaudio/` (Linux/macOS audio) — David Reid | MIT-0 / public domain |
 | `third_party/volk/` — Arseny Kapoulkine | MIT |
 | `third_party/vulkan-headers/` — The Khronos Group | Apache-2.0 |
 | libc++ / libc++abi / libunwind — the LLVM project | Apache-2.0 WITH LLVM-exception |

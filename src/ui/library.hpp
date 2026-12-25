@@ -2,7 +2,7 @@
 // ROM library -- entry screen with a 3D cover carousel (docs/LAUNCHER.md).
 //
 // Shown when the emulator starts without a ROM, or from "File > Open ROM..." in the game window.
-// Pure Win32 + GDI on its own canvas: it touches neither GLFW, Vulkan nor the game present path.
+// Windows only (elsewhere the library lives in menu_imgui.cpp). Pure Win32 + GDI on its own canvas: it touches neither GLFW, Vulkan nor the game present path.
 // On other platforms pickRomLibrary() returns an empty string.
 //
 // Invariants:

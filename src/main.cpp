@@ -22,6 +22,10 @@
 #include <ctime>
 #include <filesystem>
 
+#ifndef _WIN32
+#include "core/relaunch.hpp"
+#include <unistd.h>
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -181,12 +185,10 @@ int main(int argc, char** argv) {
     // ROM; para etiquetar una captura concreta esta KESTREL_PGO_NAME.
     else if(a == "--pgo-capture") { pgoCapture = true; }
     else if(a == "--debugger") { debugger = true; }
-#ifdef _WIN32
     // Abre la BIBLIOTECA (el carrusel de caratulas) aunque haya consola. Es el modo de
     // uso normal cuando se lanza a mano, y la unica forma de probar el lanzador desde una
     // shell: al abrir con doble clic sale solo.
     else if(a == "--library" || a == "--lib") { play = true; useLibrary = true; }
-#endif
     // Rele de juego en red (src/net/relay.hpp): solo empareja salas, sin ROM ni ventana.
     else if(a == "--relay") {
       const int p = (i + 1 < argc && argv[i + 1][0] != '-') ? std::atoi(argv[++i]) : 0;
@@ -233,7 +235,7 @@ int main(int argc, char** argv) {
     else if(a == "--help" || a == "-h") {
       std::printf("kestrel64 %s\nusage: %s <rom> [--port N] [--run|--play]\n"
                   "  --run   sin pausa y sin ventana (lote: gates, bench)\n"
-                  "  --play  sin pausa y con ventana (uso normal; implicito al abrir desde el Explorador)\n"
+                  "  --play  sin pausa y con ventana (uso normal; implicito al abrir con doble clic)\n"
                   "  --net host:puerto  USB del flashcart <-> UDP (protocolo N64-NetLib; ver docs/FLASHCART-SD.md)\n"
                   "  --library  abre la biblioteca de ROMs (carrusel de caratulas)\n"
                   "  --pgo-capture  graba perfil de PGO jugando (solo binario instrumentado)\n",
@@ -269,6 +271,13 @@ int main(int argc, char** argv) {
     play = true;
     if(romPath.empty()) romPath = pickRomDialog();
     if(romPath.empty()) return 0;                    // el usuario cancelo: salir en silencio
+  }
+#else
+  // Sin ROM y sin terminal delante (icono del escritorio), o pedida a proposito.
+  if(romPath.empty() && (useLibrary || (!freeRun && !isatty(0)))) {
+    play = true;
+    romPath = kestrel::ui::pickRomLibrary(nullptr);
+    if(romPath.empty()) return 0;
   }
 #endif
   if(play) freeRun = true;
@@ -313,6 +322,11 @@ int main(int argc, char** argv) {
   g_system = &system;
   std::signal(SIGINT, onSignal);
   std::signal(SIGTERM, onSignal);
+#ifndef _WIN32
+  // Un cliente de telemetria o de red que cuelga no puede matar el proceso: send() ya
+  // devuelve el error. Windows no tiene esta senal.
+  std::signal(SIGPIPE, SIG_IGN);
+#endif
 #ifdef _WIN32
   SetUnhandledExceptionFilter(crashFilter);
 #endif
@@ -391,6 +405,20 @@ int main(int argc, char** argv) {
     } else {
       std::fprintf(stderr, "[rom.load] CreateProcess fallo (%lu)\n", (unsigned long)GetLastError());
     }
+  }
+#else
+  // rom.load (MCP), igual que en Windows: misma linea de ordenes con la ROM cambiada.
+  if(!system.romSwapPath.empty()) {
+    system.stopTelemetry();
+    std::vector<std::string> args;
+    bool replaced = false;
+    for(int i = 1; i < argc; i++) {
+      std::string a = argv[i];
+      if(!replaced && a == romPath) { a = system.romSwapPath; replaced = true; }
+      args.push_back(a);
+    }
+    if(!replaced) args.push_back(system.romSwapPath);
+    kestrel::relaunchSelf(args);
   }
 #endif
   return 0;

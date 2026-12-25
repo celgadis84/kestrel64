@@ -29,6 +29,12 @@ option(KESTREL_GPU "Build the Vulkan GPU-RDP rasterizer and Vulkan presenter" ON
 option(KESTREL_STATIC "Link libc++/GLFW statically (self-contained .exe)" ON)
 option(KESTREL_DYNAMIC "Opt out: link libc++/GLFW as DLLs (needs clang64/bin in PATH)" OFF)
 
+# Fuera de Windows: hilos, dlopen (miniaudio carga ALSA/PulseAudio/CoreAudio al vuelo) y libm.
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  set(KESTREL_POSIX_LIBS Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+
 add_executable(kestrel64
   src/main.cpp
   src/core/system.cpp
@@ -112,6 +118,7 @@ add_executable(rsp_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -128,7 +135,9 @@ add_executable(rsp_test EXCLUDE_FROM_ALL
 )
 target_include_directories(rsp_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(rsp_test PRIVATE winmm)
+  target_link_libraries(rsp_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(rsp_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Cartridge save-device unit test (SRAM + FlashRAM state machine; no windowing deps).
@@ -147,6 +156,7 @@ add_executable(save_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -163,7 +173,9 @@ add_executable(save_test EXCLUDE_FROM_ALL
 )
 target_include_directories(save_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(save_test PRIVATE winmm)
+  target_link_libraries(save_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(save_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Transfer Pak unit test (joybus pak commands + GB cartridge MBCs; no windowing deps).
@@ -182,6 +194,7 @@ add_executable(tpak_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -198,7 +211,9 @@ add_executable(tpak_test EXCLUDE_FROM_ALL
 )
 target_include_directories(tpak_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(tpak_test PRIVATE winmm)
+  target_link_libraries(tpak_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(tpak_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Wild-address unit test: direcciones de invitado imposibles (desalineadas, pasadas del
@@ -219,6 +234,7 @@ add_executable(wildmem_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -235,7 +251,9 @@ add_executable(wildmem_test EXCLUDE_FROM_ALL
 )
 target_include_directories(wildmem_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(wildmem_test PRIVATE winmm)
+  target_link_libraries(wildmem_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(wildmem_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Excepcion Watch de COP0 (ExcCode 23): WatchLo/WatchHi vigilan una doblepalabra fisica
@@ -256,6 +274,7 @@ add_executable(watch_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -272,7 +291,9 @@ add_executable(watch_test EXCLUDE_FROM_ALL
 )
 target_include_directories(watch_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(watch_test PRIVATE winmm)
+  target_link_libraries(watch_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(watch_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # PIF-NUS unit test: byte de control de la PIF RAM y desafio anti-pirateria del CIC-6105.
@@ -292,6 +313,7 @@ add_executable(pif_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -308,7 +330,9 @@ add_executable(pif_test EXCLUDE_FROM_ALL
 )
 target_include_directories(pif_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(pif_test PRIVATE winmm)
+  target_link_libraries(pif_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(pif_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Cheat engine unit test (GameShark code families; no windowing deps).
@@ -328,6 +352,7 @@ add_executable(cheat_test EXCLUDE_FROM_ALL
   src/video/vifilter.cpp
   src/core/memory.cpp
   src/core/memory_cart.cpp
+  src/core/cartnet.cpp
   src/core/memory_mmio.cpp
   src/core/memory_dma.cpp
   src/core/memory_pif.cpp
@@ -344,7 +369,9 @@ add_executable(cheat_test EXCLUDE_FROM_ALL
 )
 target_include_directories(cheat_test PRIVATE src)
 if(WIN32)
-  target_link_libraries(cheat_test PRIVATE winmm)
+  target_link_libraries(cheat_test PRIVATE winmm ws2_32)
+else()
+  target_link_libraries(cheat_test PRIVATE ${KESTREL_POSIX_LIBS})
 endif()
 
 # Descompresor de contenedores (.zip/.gz). No depende de nada del emulador: solo archive.cpp.
@@ -434,13 +461,19 @@ elseif(NOT MSVC AND KESTREL_PGO STREQUAL "use")
 endif()
 
 # Video presenter: cross-platform Vulkan + GLFW.
-find_package(Vulkan REQUIRED)
 if(WIN32)
+  find_package(Vulkan REQUIRED)
   target_link_libraries(kestrel64 PRIVATE Vulkan::Vulkan glfw3)
 else()
   # Linux/macOS: el paquete de GLFW trae su config de CMake (objetivo `glfw`).
   find_package(glfw3 3.3 REQUIRED)
-  target_link_libraries(kestrel64 PRIVATE Vulkan::Vulkan glfw)
+  target_link_libraries(kestrel64 PRIVATE glfw)
+  # Con GPU-RDP volk busca Vulkan al arrancar: el binario abre tambien en equipos sin el
+  # (SoftRDP y presentacion OpenGL). Sin GPU-RDP no hay volk y se enlaza.
+  if(NOT KESTREL_GPU)
+    find_package(Vulkan REQUIRED)
+    target_link_libraries(kestrel64 PRIVATE Vulkan::Vulkan)
+  endif()
 endif()
 
 if(WIN32)
@@ -479,8 +512,30 @@ if(WIN32)
     endif()
   endif()
 else()
-  find_package(Threads REQUIRED)
-  target_link_libraries(kestrel64 PRIVATE Threads::Threads)
+  # Menu, biblioteca y ficha dibujados en la ventana (docs/MULTIPLATAFORMA.md).
+  target_sources(kestrel64 PRIVATE
+    src/ui/menu_imgui.cpp
+    third_party/imgui/imgui.cpp
+    third_party/imgui/imgui_draw.cpp
+    third_party/imgui/imgui_tables.cpp
+    third_party/imgui/imgui_widgets.cpp
+    third_party/imgui/backends/imgui_impl_glfw.cpp
+    third_party/imgui/backends/imgui_impl_opengl3.cpp
+    third_party/imgui/backends/imgui_impl_vulkan.cpp)
+  target_include_directories(kestrel64 PRIVATE third_party/imgui)
+  # Sin las cabeceras GL del sistema: el cargador de ImGui trae las suyas.
+  set_source_files_properties(third_party/imgui/backends/imgui_impl_glfw.cpp
+    PROPERTIES COMPILE_DEFINITIONS GLFW_INCLUDE_NONE)
+  if(KESTREL_GPU)
+    target_compile_definitions(kestrel64 PRIVATE IMGUI_IMPL_VULKAN_USE_VOLK)
+  endif()
+  target_link_libraries(kestrel64 PRIVATE ${KESTREL_POSIX_LIBS})
+  # El paquete (scripts/dist_unix.sh) lleva libc++ y GLFW en lib/, al lado del binario.
+  if(APPLE)
+    set_target_properties(kestrel64 PROPERTIES BUILD_RPATH "@executable_path/lib")
+  else()
+    set_target_properties(kestrel64 PROPERTIES BUILD_RPATH "$ORIGIN/lib")
+  endif()
 endif()
 
 # PGO: el perfil se aplica al COMPILAR cada objeto, pero ninja no sabe que dependen de el:

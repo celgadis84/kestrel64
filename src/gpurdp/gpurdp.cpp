@@ -315,7 +315,8 @@ auto initVk(Ctx& c, u32 rdramSize) -> bool {
 #ifdef _WIN32
                        "VK_KHR_win32_surface"
 #else
-                       "VK_KHR_xlib_surface"
+                       "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface",
+                       "VK_EXT_metal_surface", "VK_KHR_portability_enumeration"
 #endif
                       })
     if(hasExt(ie, e)) iext.push_back(e);
@@ -324,6 +325,11 @@ auto initVk(Ctx& c, u32 rdramSize) -> bool {
   VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
   ici.pApplicationInfo = &app;
   ici.enabledExtensionCount = (u32)iext.size(); ici.ppEnabledExtensionNames = iext.data();
+#ifndef _WIN32
+  // MoltenVK (macOS) no es Vulkan completo: sin este permiso el cargador no lo ensena.
+  if(hasExt(ie, "VK_KHR_portability_enumeration"))
+    ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
   if(vkCreateInstance(&ici, nullptr, &c.inst) != VK_SUCCESS) {
     std::fprintf(stderr, "[gpurdp] vkCreateInstance fallo\n"); c.inst = VK_NULL_HANDLE; return false;
   }
@@ -344,18 +350,26 @@ auto initVk(Ctx& c, u32 rdramSize) -> bool {
       const VkQueueFlags need = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
       if((qs[i].queueFlags & need) != need) continue;
       VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd, &p);
-      int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+      int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 :
+                  p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1;
       if(score > best) { best = score; c.phys = pd; c.qfamily = i; }
       break;
     }
   }
   if(c.phys == VK_NULL_HANDLE) { std::fprintf(stderr, "[gpurdp] sin cola grafica+compute\n"); return false; }
+  // Vulkan por software (lavapipe en Linux sin driver): SoftRDP es mas rapido. Solo a peticion.
+  if(best == 0 && !std::getenv("KESTREL_GPURDP")) {
+    std::fprintf(stderr, "[gpurdp] solo hay Vulkan por CPU: se usa SoftRDP (KESTREL_GPURDP=1 lo fuerza)\n");
+    return false;
+  }
 
   u32 nd = 0; vkEnumerateDeviceExtensionProperties(c.phys, nullptr, &nd, nullptr);
   std::vector<VkExtensionProperties> de(nd);
   vkEnumerateDeviceExtensionProperties(c.phys, nullptr, &nd, de.data());
   std::vector<const char*> dext;
   if(hasExt(de, "VK_KHR_swapchain")) dext.push_back("VK_KHR_swapchain");
+  // Obligatoria en cuanto el dispositivo la anuncia (MoltenVK).
+  if(hasExt(de, "VK_KHR_portability_subset")) dext.push_back("VK_KHR_portability_subset");
   float prio = 1.0f;
   VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qci.queueFamilyIndex = c.qfamily; qci.queueCount = 1; qci.pQueuePriorities = &prio;

@@ -1,11 +1,13 @@
-// kestrel64 — host audio sink implementation (waveOut backend on Windows).
+// kestrel64 — host audio sink implementation: waveOut on Windows, miniaudio elsewhere
+// (PulseAudio / ALSA / JACK on Linux, Core Audio on macOS, all loaded at run time).
 //
 // A single ring buffer holds host-endian s16 stereo samples produced by the
 // emulator thread (via push/pushRdram). A dedicated feeder thread owns a small
 // pool of waveOut buffers: whenever one finishes playing it refills it from the
 // ring — padding with silence on underrun so the device never stalls — and
 // re-queues it. waveOut clocks playback at the opened sample rate, so this thread
-// only ever has to keep the ring drained; it does no timing of its own.
+// only ever has to keep the ring drained; it does no timing of its own. miniaudio brings
+// its own thread, so there the ring is drained straight from its callback.
 //
 // The emulator side is lock-light: push() copies under a short mutex and returns.
 // Nothing here writes emulated state, so it cannot perturb determinism.
@@ -28,13 +30,21 @@
 #  endif
 #  include <windows.h>
 #  include <mmsystem.h>
+#else
+#  define MINIAUDIO_IMPLEMENTATION
+#  define MA_NO_DECODING
+#  define MA_NO_ENCODING
+#  define MA_NO_GENERATION
+#  define MA_NO_RESOURCE_MANAGER
+#  define MA_NO_NODE_GRAPH
+#  define MA_NO_ENGINE
+#  define MA_NO_NULL                                 // sin dispositivo: mudo, no uno de mentira
+#  include "../../third_party/miniaudio/miniaudio.h"
 #endif
 
 namespace kestrel::audio {
 
 namespace {
-
-#ifdef _WIN32
 
 constexpr int  kChannels   = 2;
 constexpr int  kBufFrames  = 512;                 // ~11 ms @ 44.1 kHz per waveOut buffer
@@ -55,12 +65,17 @@ struct Backend {
   std::vector<s16>    ring;                         // interleaved stereo, size = kRingFrames*2
   u32                 rdPos = 0, wrPos = 0, count = 0;  // ring cursors, in samples
 
+#ifdef _WIN32
   HWAVEOUT            dev = nullptr;
   HANDLE             doneEvt = nullptr;
   WAVEHDR            hdr[kNumBufs] = {};
   std::vector<s16>   buf[kNumBufs];                 // backing store per waveOut buffer
   std::thread        feeder;
   std::atomic<bool>  running{false};
+#else
+  ma_device          dev = {};
+  bool               open = false;
+#endif
   u32                rate = 0;
   bool               disabled = false;
   // Cebado. El primer bufer no se manda hasta que el anillo tiene colchon: si se empieza a
@@ -80,6 +95,21 @@ struct Backend {
 };
 
 Backend g;
+
+auto isOpen() -> bool {
+#ifdef _WIN32
+  return g.dev != nullptr;
+#else
+  return g.open;
+#endif
+}
+
+auto resetRing(u32 sampleRate) -> void {
+  g.ring.assign((size_t)kRingFrames * kChannels, 0);
+  g.rdPos = g.wrPos = g.count = 0;
+  g.primed = false;
+  g.rate = sampleRate;
+}
 
 // Pop up to `n` samples from the ring into `dst`; zero-fill the remainder.
 auto ringPull(s16* dst, u32 n) -> void {
@@ -118,6 +148,25 @@ auto ringPush(const s16* src, u32 n) -> void {
   g.wrPos = (g.wrPos + n) % cap;
   g.count += n;
 }
+
+auto printStats() -> void {
+  if(!std::getenv("KESTREL_AUDIOSTAT")) return;
+  // Silencio y descartes son las dos caras: hueco = el emulador llego tarde, descarte =
+  // llego de sobra y la latencia se estaba yendo. El minimo del anillo dice cuanto colchon
+  // hubo de verdad; si roza cero, el siguiente hipo ya se oye.
+  double sil = g.statPulled + g.statSilence ? 100.0 * (double)g.statSilence
+                                            / (double)(g.statPulled + g.statSilence) : 0.0;
+  std::fprintf(stderr,
+    "[audio] rate=%u empujadas=%llu servidas=%llu silencio=%llu (%.2f%%) descartadas=%llu\n"
+    "[audio] recargas=%llu cortas=%llu anillo min=%u max=%u de %u muestras\n",
+    g.rate, (unsigned long long)g.statPushed, (unsigned long long)g.statPulled,
+    (unsigned long long)g.statSilence, sil, (unsigned long long)g.statDropped,
+    (unsigned long long)g.statRefills, (unsigned long long)g.statStarved,
+    g.statLowLife == 0xffffffffu ? 0u : g.statLowLife, g.statHighMark,
+    (u32)g.ring.size());
+}
+
+#ifdef _WIN32
 
 // Feeder thread: keep every finished waveOut buffer refilled and requeued.
 auto feederLoop() -> void {
@@ -169,31 +218,14 @@ auto openDevice(u32 sampleRate) -> void {
     return;
   }
   for(int i = 0; i < kNumBufs; i++) g.buf[i].assign(kBufSamples, 0);
-  g.ring.assign((size_t)kRingFrames * kChannels, 0);
-  g.rdPos = g.wrPos = g.count = 0;
-  g.primed = false;
-  g.rate = sampleRate;
+  resetRing(sampleRate);
   g.running.store(true, std::memory_order_release);
   g.feeder = std::thread(feederLoop);
 }
 
 auto closeDevice() -> void {
   if(!g.dev) return;
-  if(std::getenv("KESTREL_AUDIOSTAT")) {
-    // Silencio y descartes son las dos caras: hueco = el emulador llego tarde, descarte =
-    // llego de sobra y la latencia se estaba yendo. El minimo del anillo dice cuanto colchon
-    // hubo de verdad; si roza cero, el siguiente hipo ya se oye.
-    double sil = g.statPulled + g.statSilence ? 100.0 * (double)g.statSilence
-                                              / (double)(g.statPulled + g.statSilence) : 0.0;
-    std::fprintf(stderr,
-      "[audio] rate=%u empujadas=%llu servidas=%llu silencio=%llu (%.2f%%) descartadas=%llu\n"
-      "[audio] recargas=%llu cortas=%llu anillo min=%u max=%u de %u muestras\n",
-      g.rate, (unsigned long long)g.statPushed, (unsigned long long)g.statPulled,
-      (unsigned long long)g.statSilence, sil, (unsigned long long)g.statDropped,
-      (unsigned long long)g.statRefills, (unsigned long long)g.statStarved,
-      g.statLowLife == 0xffffffffu ? 0u : g.statLowLife, g.statHighMark,
-      (u32)g.ring.size());
-  }
+  printStats();
   g.running.store(false, std::memory_order_release);
   if(g.doneEvt) SetEvent(g.doneEvt);
   if(g.feeder.joinable()) g.feeder.join();
@@ -206,37 +238,86 @@ auto closeDevice() -> void {
   if(g.doneEvt) { CloseHandle(g.doneEvt); g.doneEvt = nullptr; }
 }
 
-#endif  // _WIN32
+#else   // miniaudio
+
+// Hilo de miniaudio: pide `frames` cuadros cada vez. Mismo criterio que feederLoop -- silencio
+// hasta tener colchon, y si no llega para servir el bloque ENTERO se vuelve a cebar antes de
+// sacar nada, para que el hueco sea uno y no un tartamudeo.
+auto dataCallback(ma_device*, void* out, const void*, ma_uint32 frames) -> void {
+  const u32 n = (u32)frames * kChannels;
+  {
+    std::lock_guard<std::mutex> lk(g.mtx);
+    // El servidor de sonido puede pedir bloques mayores que el periodo solicitado; el umbral
+    // sube con ellos, sin pasar de medio anillo (si no, no se llegaria a cebar nunca).
+    u32 need = n > kPrimeSamples ? n : kPrimeSamples;
+    const u32 half = (u32)g.ring.size() / 2;
+    if(need > half) need = half;
+    if(!g.primed && g.count >= need) g.primed = true;
+    else if(g.primed && g.count < n && g.count < half) g.primed = false;
+    if(!g.primed) {
+      std::memset(out, 0, (size_t)n * sizeof(s16));
+      g.statSilence += n; g.statRefills++; g.statStarved++;
+      return;
+    }
+  }
+  ringPull(static_cast<s16*>(out), n);
+}
+
+auto openDevice(u32 sampleRate) -> void {
+  resetRing(sampleRate);
+  ma_device_config c = ma_device_config_init(ma_device_type_playback);
+  c.playback.format    = ma_format_s16;
+  c.playback.channels  = kChannels;
+  c.sampleRate         = sampleRate;
+  c.periodSizeInFrames = kBufFrames;
+  c.periods            = kNumBufs;
+  c.dataCallback       = dataCallback;
+  // El hueco se avisa: miniaudio carga PulseAudio/ALSA/JACK con dlopen y sin ninguna de las
+  // tres el emulador seguiria mudo sin decir por que.
+  if(ma_result r = ma_device_init(nullptr, &c, &g.dev); r != MA_SUCCESS) {
+    std::fprintf(stderr, "[audio] sin dispositivo de salida: %s\n", ma_result_description(r));
+    g.disabled = true;
+    return;
+  }
+  if(ma_result r = ma_device_start(&g.dev); r != MA_SUCCESS) {
+    std::fprintf(stderr, "[audio] el dispositivo no arranca: %s\n", ma_result_description(r));
+    ma_device_uninit(&g.dev);
+    g.disabled = true;
+    return;
+  }
+  g.open = true;
+}
+
+auto closeDevice() -> void {
+  if(!g.open) return;
+  ma_device_uninit(&g.dev);                          // para el hilo de miniaudio y espera
+  g.open = false;
+  printStats();
+}
+
+#endif
 
 }  // namespace
 
 auto init(u32 sampleRate) -> void {
-#ifdef _WIN32
   if(sampleRate < 8000 || sampleRate > 96000) return;   // implausible; ignore
   if(const char* e = std::getenv("KESTREL_AUDIO"); e && e[0] == '0') { g.disabled = true; return; }
   if(g.disabled) return;
-  if(g.dev && g.rate == sampleRate) return;              // already open at this rate
+  if(isOpen() && g.rate == sampleRate) return;              // already open at this rate
   // Reabrir el dispositivo corta el sonido, asi que un cambio de dacrate de dos duros no lo
   // justifica: los juegos ajustan la tasa del AI en pasos minusculos (redondeo del divisor)
   // y a menos del 1% la diferencia de tono no se oye, mientras que el corte SI.
-  if(g.dev) {
+  if(isOpen()) {
     u32 lo = g.rate < sampleRate ? g.rate : sampleRate, hi = g.rate ^ sampleRate ^ lo;
     if((hi - lo) * 100u <= hi) return;   // se sigue tocando a la tasa ya abierta
   }
-  if(g.dev) closeDevice();                               // rate changed → reopen
+  if(isOpen()) closeDevice();                               // rate changed → reopen
   openDevice(sampleRate);
-#else
-  (void)sampleRate;
-#endif
 }
 
 auto push(const s16* frames, u32 nframes) -> void {
-#ifdef _WIN32
-  if(!g.dev) return;
+  if(!isOpen()) return;
   ringPush(frames, nframes * kChannels);
-#else
-  (void)frames; (void)nframes;
-#endif
 }
 
 // KESTREL_WAVDUMP=<ruta>: copia en un WAV (s16 estéreo, la tasa del primer buffer) todo lo que
@@ -333,10 +414,9 @@ auto pushRdram(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> v
   wavDump(base, size, addr, len, sampleRate);
   if(tapOn.load(std::memory_order_acquire)) tapPush(base, size, addr, len, sampleRate);
   capture::onAudio(base, size, addr, len, sampleRate);   // pista del video en grabacion
-#ifdef _WIN32
   if(g.disabled) return;
   init(sampleRate);
-  if(!g.dev) return;
+  if(!isOpen()) return;
   // Clip the span to the RDRAM bounds and to whole stereo frames (4 bytes each).
   if(addr >= size) return;
   u32 avail = size - addr;
@@ -348,7 +428,7 @@ auto pushRdram(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> v
     static u32 n = 0;
     if(n++ < 12)
       std::fprintf(stderr, "[audio] push #%u addr=%06x len=%u rate=%u dev=%d\n",
-                   n, addr, len, sampleRate, g.dev != nullptr);
+                   n, addr, len, sampleRate, isOpen());
   }
   static thread_local std::vector<s16> tmp;
   tmp.resize(nsamp);
@@ -367,39 +447,25 @@ auto pushRdram(const u8* base, u32 size, u32 addr, u32 len, u32 sampleRate) -> v
     for(u32 i = 0; i < nsamp; i++) tmp[i] = (s16)((int)tmp[i] * vol / 100);
   }
   ringPush(tmp.data(), nsamp);
-#else
-  (void)base; (void)size; (void)addr; (void)len; (void)sampleRate;
-#endif
 }
 
 auto statSnapshot(u64& pulled, u64& silence, u64& dropped,
                   u32& level, u32& lowSince, u32& cap) -> bool {
-#ifdef _WIN32
-  if(!g.dev) return false;
+  if(!isOpen()) return false;
   std::lock_guard<std::mutex> lk(g.mtx);
   pulled = g.statPulled; silence = g.statSilence; dropped = g.statDropped;
   level = g.count; cap = (u32)g.ring.size();
   lowSince = g.statLowMark == 0xffffffffu ? g.count : g.statLowMark;
   g.statLowMark = g.count;                 // rearmado: el minimo es POR VENTANA
   return true;
-#else
-  (void)pulled; (void)silence; (void)dropped; (void)level; (void)lowSince; (void)cap;
-  return false;
-#endif
 }
 
 auto shutdown() -> void {
-#ifdef _WIN32
   closeDevice();
-#endif
 }
 
 auto enabled() -> bool {
-#ifdef _WIN32
-  return g.dev != nullptr;
-#else
-  return false;
-#endif
+  return isOpen();
 }
 
 }  // namespace kestrel::audio

@@ -19,10 +19,12 @@
 // bytes (DEP fault). volk.h pulls in the Vulkan headers, so GLFW picks up the VK types too.
 #define VK_NO_PROTOTYPES
 #include <volk.h>
+#define GLFW_INCLUDE_NONE   // sin <GL/gl.h>: en Linux solo esta si hay cabeceras de escritorio
 #include <GLFW/glfw3.h>
 #include "../gpurdp/gpurdp.hpp"
 #else
 #define GLFW_INCLUDE_VULKAN
+#define GLFW_INCLUDE_NONE   // GLFW_INCLUDE_VULKAN no quita <GL/gl.h>
 #include <GLFW/glfw3.h>
 #include "../gpurdp/gpurdp.hpp"
 #endif
@@ -39,6 +41,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <GLFW/glfw3native.h>
+#else
+#include "../ui/overlay.hpp"   // menu y respaldo OpenGL fuera de Windows
 #endif
 #include "vifilter.hpp"
 #include "postfx.hpp"
@@ -238,11 +242,17 @@ struct QueueGuard {
 // la creacion falla `v.swap` queda nulo y presentFrame lo reintenta en vez de adquirir de el.
 auto recreateSwapchain(Vk& v) -> bool {
   { QueueGuard qg(v.shared); vkDeviceWaitIdle(v.dev); }
+#ifndef _WIN32
+  ui::overlay::releaseSwapchain();   // sus vistas y framebuffers cuelgan de la cadena vieja
+#endif
   if(v.swap != VK_NULL_HANDLE) vkDestroySwapchainKHR(v.dev, v.swap, nullptr);
   v.swap = VK_NULL_HANDLE;
   v.swapImages.clear();
   bool ok = createSwapchain(v, /*quiet=*/true);
   if(!ok) v.swap = VK_NULL_HANDLE;
+#ifndef _WIN32
+  if(ok) ui::overlay::attachSwapchain(v.swapFormat, v.swapImages, v.extent);
+#endif
   // Una linea por recreacion, no por frame: solo ocurre al redimensionar o cuando el driver
   // marca la cadena obsoleta, y es justo lo que hace falta ver si la ventana sale mal. Los
   // reintentos fallidos seguidos no se repiten.
@@ -344,12 +354,40 @@ auto initVulkan(Vk& v) -> bool {
   // Create the instance BEFORE glfwInit: on this box glfwInit() poisons the AMD
   // driver so vkCreateInstance hangs. Hardcode the surface extensions GLFW needs.
   if(!v.shared && vkOk) {
-    const char* ext[] = { "VK_KHR_surface", "VK_KHR_win32_surface" };
+#ifdef _WIN32
+    std::vector<const char*> ext = { "VK_KHR_surface", "VK_KHR_win32_surface" };
+#else
+    // La superficie depende de la sesion (X11, Wayland, Metal): se piden todas las que el
+    // cargador anuncie y GLFW usa la suya.
+    std::vector<const char*> ext;
+    bool portability = false;
+    {
+      u32 n = 0;
+      vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+      std::vector<VkExtensionProperties> have(n);
+      if(n) vkEnumerateInstanceExtensionProperties(nullptr, &n, have.data());
+      static const char* const kWant[] = {
+        "VK_KHR_surface", "VK_KHR_xcb_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface",
+        "VK_EXT_metal_surface", "VK_KHR_portability_enumeration",
+      };
+      for(const char* w : kWant)
+        for(const auto& e : have)
+          if(!std::strcmp(e.extensionName, w)) {
+            ext.push_back(w);
+            if(!std::strcmp(w, "VK_KHR_portability_enumeration")) portability = true;
+            break;
+          }
+    }
+#endif
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     app.pApplicationName = "kestrel64"; app.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     ici.pApplicationInfo = &app;
-    ici.enabledExtensionCount = 2; ici.ppEnabledExtensionNames = ext;
+    ici.enabledExtensionCount = (u32)ext.size(); ici.ppEnabledExtensionNames = ext.data();
+#ifndef _WIN32
+    // MoltenVK no es Vulkan completo y el cargador lo esconde si no se pide a proposito.
+    if(portability) ici.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
     if(vkCreateInstance(&ici, nullptr, &v.instance) != VK_SUCCESS) {
       std::fprintf(stderr, "[video] vkCreateInstance failed\n"); vkOk = false;
       v.instance = VK_NULL_HANDLE;
@@ -400,9 +438,20 @@ auto initVulkan(Vk& v) -> bool {
   if(!v.win) { std::fprintf(stderr, "[video] glfwCreateWindow failed\n"); return false; }
 
   auto toGdi = [&](const char* why) -> bool {
-    std::fprintf(stderr, "[video] %s: presentacion GDI (sin Vulkan)\n", why);
-    v.gdi = true;
     v.presentable = false;
+#ifndef _WIN32
+    // Respaldo OpenGL. La ventana se creo sin API de cliente y eso no se cambia despues: se
+    // rehace con contexto. Si tampoco hay OpenGL queda una ventana sin imagen, no un error.
+    std::fprintf(stderr, "[video] %s: presentacion OpenGL (sin Vulkan)\n", why);
+    if(v.surface && v.instance) vkDestroySurfaceKHR(v.instance, v.surface, nullptr);
+    v.surface = VK_NULL_HANDLE;
+    glfwDestroyWindow(v.win);
+    v.win = ui::overlay::createGlWindow((int)winW, (int)winH, "kestrel64", mon);
+    if(!v.win) { std::fprintf(stderr, "[video] sin OpenGL: no hay forma de abrir ventana\n"); return false; }
+#else
+    std::fprintf(stderr, "[video] %s: presentacion GDI (sin Vulkan)\n", why);
+#endif
+    v.gdi = true;
     glfwShowWindow(v.win);
     glfwFocusWindow(v.win);
     return true;
@@ -410,8 +459,10 @@ auto initVulkan(Vk& v) -> bool {
   if(!vkOk) return toGdi("Vulkan no disponible");
   if(glfwCreateWindowSurface(v.instance, v.win, nullptr, &v.surface) != VK_SUCCESS) {
     v.surface = VK_NULL_HANDLE;
-    if(!v.shared) return toGdi("surface creation failed");
-    std::fprintf(stderr, "[video] surface creation failed\n"); return false;
+#ifdef _WIN32
+    if(v.shared) { std::fprintf(stderr, "[video] surface creation failed\n"); return false; }
+#endif
+    return toGdi("surface creation failed");
   }
   // Give the window manager a beat to map/composite the window before we query
   // surface caps — some drivers return VK_ERROR_UNKNOWN on an un-composited surface.
@@ -434,6 +485,9 @@ auto initVulkan(Vk& v) -> bool {
     VkBool32 present = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(v.phys, v.qfamily, v.surface, &present);
     if(!present) {
+#ifndef _WIN32
+      return toGdi("la cola de GPU-RDP no presenta en esta superficie");
+#endif
       std::fprintf(stderr, "[video] shared queue cannot present here; compose-only\n");
       return true;
     }
@@ -453,7 +507,8 @@ auto initVulkan(Vk& v) -> bool {
         vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, v.surface, &present);
         if((qs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
           VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(pd, &p);
-          int score = (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2 : 1;
+          int score = (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2 :
+                      (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) ? 0 : 1;
           if(score > bestScore) { bestScore = score; v.phys = pd; v.qfamily = i; }
           break;
         }
@@ -468,10 +523,23 @@ auto initVulkan(Vk& v) -> bool {
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     qci.queueFamilyIndex = v.qfamily; qci.queueCount = 1; qci.pQueuePriorities = &prio;
-    const char* devExt[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const char* devExt[2] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    u32 nDevExt = 1;
+    {
+      // Obligatoria cuando el dispositivo la anuncia (MoltenVK); en los demas no existe.
+      u32 n = 0;
+      vkEnumerateDeviceExtensionProperties(v.phys, nullptr, &n, nullptr);
+      std::vector<VkExtensionProperties> have(n);
+      if(n) vkEnumerateDeviceExtensionProperties(v.phys, nullptr, &n, have.data());
+      for(const auto& e : have)
+        if(!std::strcmp(e.extensionName, "VK_KHR_portability_subset")) {
+          devExt[nDevExt++] = "VK_KHR_portability_subset";
+          break;
+        }
+    }
     VkDeviceCreateInfo dci = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 1; dci.ppEnabledExtensionNames = devExt;
+    dci.enabledExtensionCount = nDevExt; dci.ppEnabledExtensionNames = devExt;
     if(vkCreateDevice(v.phys, &dci, nullptr, &v.dev) != VK_SUCCESS) {
       v.dev = VK_NULL_HANDLE;
       return toGdi("vkCreateDevice failed");
@@ -486,6 +554,9 @@ auto initVulkan(Vk& v) -> bool {
   // Keep the window+compose path alive (presentable stays false) instead of
   // aborting — dumps still work and a real session gets full presentation.
   v.presentable = createSwapchain(v);
+#ifndef _WIN32
+  if(!v.presentable) return toGdi("sin cadena de intercambio");
+#endif
   if(!v.presentable) return true;   // compose-only; no per-frame present
 
   VkCommandPoolCreateInfo pci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
@@ -604,11 +675,17 @@ auto presentFrame(Vk& v, const u32* px, u32 w, u32 h) -> void {
                    filt == postfx::Bilinear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
   }
 
-  barrier(v.cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-          VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+  VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  bool overlayDrawn = false;
+#ifndef _WIN32
+  // Con el menu a la vista el pase de dibujo deja ya la imagen en PRESENT_SRC.
+  overlayDrawn = ui::overlay::recordVk(v.cmd, idx);
+#endif
+  if(!overlayDrawn)
+    barrier(v.cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
   vkEndCommandBuffer(v.cmd);
 
-  VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
   VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
   si.waitSemaphoreCount = 1; si.pWaitSemaphores = &v.semAcquire; si.pWaitDstStageMask = &waitStage;
   si.commandBufferCount = 1; si.pCommandBuffers = &v.cmd;
@@ -634,6 +711,10 @@ auto presentFrame(Vk& v, const u32* px, u32 w, u32 h) -> void {
 }
 
 auto destroyVulkan(Vk& v) -> void {
+#ifndef _WIN32
+  if(v.dev) { QueueGuard qg(v.shared); vkDeviceWaitIdle(v.dev); }
+  ui::overlay::shutdown();   // antes que el dispositivo y la ventana de los que cuelga
+#endif
   if(v.gdi && !v.dev) {   // nunca hubo dispositivo: no tocar mas vk* de las justas
     if(v.surface && v.instance) vkDestroySurfaceKHR(v.instance, v.surface, nullptr);
     if(v.instance && !v.shared) vkDestroyInstance(v.instance, nullptr);
@@ -703,7 +784,18 @@ auto presentGdi(Vk& v, const u32* px, u32 w, u32 h) -> void {
                 DIB_RGB_COLORS, SRCCOPY);
   ReleaseDC(hw, dc);
 #else
-  (void)v; (void)px; (void)w; (void)h;
+  int ew = 0, eh = 0;
+  glfwGetFramebufferSize(v.win, &ew, &eh);
+  if(!w || !h || ew <= 0 || eh <= 0) return;
+  int aw, ah;
+  effAspect(aw, ah);
+  int dw = ew, dh = eh;
+  if(aw > 0 && ah > 0) {
+    dh = (int)((s64)ew * ah / aw);
+    if(dh > eh) { dh = eh; dw = (int)((s64)eh * aw / ah); }
+  }
+  ui::overlay::presentGl(px, w, h, (ew - dw) / 2, (eh - dh) / 2, dw, dh,
+                         rt::videoFilter.load(std::memory_order_relaxed) == postfx::Bilinear);
 #endif
 }
 
@@ -1076,6 +1168,7 @@ static auto setRumble(int joy, bool on) -> void {
   }
 }
 #else
+// GLFW no expone la vibracion y fuera de Windows no hay una via comun (evdev, IOKit...).
 static auto setRumble(int, bool) -> void {}
 #endif
 
@@ -1106,8 +1199,28 @@ auto Presenter::open() -> bool {
     ui::attach(glfwGetWin32Window(vk->win), hk);
     vk->needRecreate = true;   // la barra ha encogido el area de cliente
   }
+#else
+  // El mismo menu, dibujado encima de la imagen (src/ui/menu_imgui.cpp).
+  if(vk->win) {
+    ui::Hooks hk;
+    hk.paused = menuPaused;
+    hk.shutdown = shutdown;
+    hk.stSave = stSave;
+    hk.stLoad = stLoad;
+    hk.stSlot = stSlot;
+    hk.rom = menuRom;
+    ui::attach(vk->win, hk);
+    if(vk->gdi) ui::overlay::initGl(vk->win);
+    else if(vk->presentable &&
+            ui::overlay::initVk(vk->win, {vk->instance, vk->phys, vk->dev, vk->qfamily, vk->queue, vk->shared}))
+      ui::overlay::attachSwapchain(vk->swapFormat, vk->swapImages, vk->extent);
+  }
 #endif
+#ifdef _WIN32
   if(vk->gdi) std::fprintf(stderr, "[video] presentador GDI\n");
+#else
+  if(vk->gdi) std::fprintf(stderr, "[video] presentador OpenGL\n");
+#endif
   else std::fprintf(stderr, "[video] Vulkan presenter up (%ux%u -> %ux%u)\n",
                     vk->srcW, vk->srcH, vk->extent.width, vk->extent.height);
   return true;
@@ -1150,13 +1263,22 @@ auto Presenter::pumpFrame() -> bool {
   }
   if(v.needRecreate) { v.needRecreate = false; if(!v.gdi) recreateSwapchain(v); }
 
+  // Con un dialogo del menu delante, el teclado es suyo: escribir una ruta no puede mover al
+  // jugador ni cargar un estado. En Windows los dialogos son ventanas aparte y basta el foco.
+  auto keyDown = [&](int key) -> bool {
+#ifndef _WIN32
+    if(ui::overlay::wantsKeyboard()) return false;
+#endif
+    return glfwGetKey(v.win, key) == GLFW_PRESS;
+  };
+
   // --- teclas de estado guardado ---------------------------------------------
   // F5 guarda, F7 carga, F6 pasa a la siguiente ranura (0..9). Por FLANCO: glfwGetKey
   // sondea, y mantener F5 medio segundo son treinta peticiones de guardado.
   if(stSave && stLoad && stSlot) {
     const int keys[3] = {GLFW_KEY_F5, GLFW_KEY_F7, GLFW_KEY_F6};
     bool now[3];
-    for(int i = 0; i < 3; i++) now[i] = glfwGetKey(v.win, keys[i]) == GLFW_PRESS;
+    for(int i = 0; i < 3; i++) now[i] = keyDown(keys[i]);
     int slot = stSlot->load(std::memory_order_relaxed);
     if(now[0] && !stPrev[0]) stSave->store(slot, std::memory_order_release);
     if(now[1] && !stPrev[1]) stLoad->store(slot, std::memory_order_release);
@@ -1175,10 +1297,10 @@ auto Presenter::pumpFrame() -> bool {
   // El campo es el cuanto porque es donde el juego lee el mando, o sea lo que hace falta
   // para colocar una pulsacion en el fotograma exacto al grabar una pelicula.
   if(taFields && menuPaused) {
-    bool nowP = glfwGetKey(v.win, GLFW_KEY_P) == GLFW_PRESS;
-    bool nowF = glfwGetKey(v.win, GLFW_KEY_F) == GLFW_PRESS;
-    bool shift = glfwGetKey(v.win, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS
-              || glfwGetKey(v.win, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+    bool nowP = keyDown(GLFW_KEY_P);
+    bool nowF = keyDown(GLFW_KEY_F);
+    bool shift = keyDown(GLFW_KEY_LEFT_SHIFT)
+              || keyDown(GLFW_KEY_RIGHT_SHIFT);
     if(nowP && !taPrev[0]) {
       bool p = !menuPaused->load(std::memory_order_relaxed);
       menuPaused->store(p, std::memory_order_relaxed);
@@ -1198,7 +1320,7 @@ auto Presenter::pumpFrame() -> bool {
   // nucleo gasta los pasos a la suya, asi que se pide con un tope de dos pendientes: sin
   // el, soltar la tecla dejaria una cola de peticiones que seguirian rebobinando solas.
   if(rwReq) {
-    if(glfwGetKey(v.win, GLFW_KEY_BACKSPACE) == GLFW_PRESS) {
+    if(keyDown(GLFW_KEY_BACKSPACE)) {
       if(rwReq->load(std::memory_order_relaxed) < 2)
         rwReq->fetch_add(1, std::memory_order_relaxed);
     }
@@ -1229,7 +1351,7 @@ auto Presenter::pumpFrame() -> bool {
       float sx = 0.0f, sy = 0.0f;
 
       if(dev == -1 || dev == -2) {   // teclado (y en automatico, ademas del mando)
-        auto down = [&](int key) { return key >= 0 && glfwGetKey(v.win, key) == GLFW_PRESS; };
+        auto down = [&](int key) { return key >= 0 && keyDown(key); };
         for(int i = 0; i < 14; i++) if(down(pm.key[i])) b |= kPadBits[i];
         // El teclado es todo-o-nada: pisar una tecla es llevar el stick al anillo. Sale al
         // eje maximo y la puerta octogonal de abajo convierte las diagonales en 69, que es
@@ -1299,6 +1421,9 @@ auto Presenter::pumpFrame() -> bool {
     return true;
   }
   lastTick = now;
+#ifndef _WIN32
+  ui::overlay::build();   // una vez por cuadro presentado; el dibujo va dentro del present
+#endif
 
   auto expand5 = [](u32 val) -> u32 { return (val << 3) | (val >> 2); };
 

@@ -1254,11 +1254,4 @@ auto pickRomLibrary(void* ownerHwnd) -> std::string {
 
 }  // namespace kestrel::ui
 
-#else   // !_WIN32
-
-namespace kestrel::ui {
-auto pickRomLibrary(void*) -> std::string { return {}; }
-auto libraryOpen() -> bool { return false; }
-}  // namespace kestrel::ui
-
-#endif
+#endif  // _WIN32 (fuera de Windows: menu_imgui.cpp)

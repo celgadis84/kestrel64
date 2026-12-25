@@ -1,5 +1,5 @@
 #pragma once
-// Menu -- menu bar and dialogs INSIDE the emulator window (Win32 only).
+// Menu -- menu bar and dialogs INSIDE the emulator window (Win32 only; elsewhere menu_imgui.cpp, see overlay.hpp).
 //
 // The game window is the application: it opens ROMs and changes video, audio and pad options.
 // Options that can change live (core/runtime.hpp) are applied at once; the rest are saved to

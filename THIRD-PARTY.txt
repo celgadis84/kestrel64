@@ -60,7 +60,8 @@ que seas duenno.
    Licencia MIT (SPDX: MIT). Texto completo en la seccion A.
 
 8. Dear ImGui -- interfaz de la ventana del depurador (--debugger), sin modificar,
-   en third_party/imgui/ (nucleo + backends win32 y dx11).
+   en third_party/imgui/ (nucleo + backends win32 y dx11). En Linux y macOS dibuja
+   ademas el menu y la biblioteca (backends glfw, vulkan y opengl3).
    Copyright (c) 2014-2025 Omar Cornut
    https://github.com/ocornut/imgui
    Licencia MIT (SPDX: MIT). Texto completo en la seccion A y en
@@ -83,6 +84,13 @@ que seas duenno.
    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+10. miniaudio -- salida de audio en Linux y macOS, sin modificar, en
+   third_party/miniaudio/.
+   Copyright 2025 David Reid
+   https://github.com/mackron/miniaudio
+   Licencia a elegir: dominio publico (Unlicense) o MIT No Attribution. Texto completo
+   en third_party/miniaudio/LICENSE.
 
 
 Nota sobre las FUENTES de documentacion. El emulador esta escrito contra la

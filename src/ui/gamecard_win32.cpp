@@ -939,11 +939,4 @@ auto showCard(const std::string& rom, void* owner, bool canPlay) -> bool {
 
 }  // namespace kestrel::ui::card
 
-#else   // !_WIN32
-
-namespace kestrel::ui::card {
-auto showCard(const std::string&, void*, bool) -> bool { return false; }
-auto cardOpen() -> bool { return false; }
-}  // namespace kestrel::ui::card
-
-#endif
+#endif  // _WIN32 (fuera de Windows: menu_imgui.cpp)

@@ -1061,9 +1061,9 @@ auto Rsp::execLoadT(u32 op) -> void {
   }
 }
 
-using Lwc2Fn = void (*)(Rsp*, u32);
+using Lwc2Fn = void (KJIT_ABI *)(Rsp*, u32);
 namespace {
-template<u32 S> auto lwc2Thunk(Rsp* r, u32 op) -> void { r->execLoadT<S>(op); }
+template<u32 S> KJIT_ABI void lwc2Thunk(Rsp* r, u32 op) { r->execLoadT<S>(op); }
 template<u32... I> constexpr auto makeLwc2Tab(std::integer_sequence<u32, I...>) {
   return std::array<Lwc2Fn, 32>{ &lwc2Thunk<I>... };
 }
@@ -1151,9 +1151,9 @@ auto Rsp::execStoreT(u32 op) -> void {
   }
 }
 
-using Swc2Fn = void (*)(Rsp*, u32);
+using Swc2Fn = void (KJIT_ABI *)(Rsp*, u32);
 namespace {
-template<u32 S> auto swc2Thunk(Rsp* r, u32 op) -> void { r->execStoreT<S>(op); }
+template<u32 S> KJIT_ABI void swc2Thunk(Rsp* r, u32 op) { r->execStoreT<S>(op); }
 template<u32... I> constexpr auto makeSwc2Tab(std::integer_sequence<u32, I...>) {
   return std::array<Swc2Fn, 32>{ &swc2Thunk<I>... };
 }
@@ -1587,9 +1587,9 @@ auto Rsp::execCop2T(u32 op) -> void {
 // Tabla de entradas especializadas, una por fn. La rellena el desplegado de abajo, y de ella
 // salen tanto el despachador del interprete como los destinos que emite el dynarec: los dos
 // ejecutan LA MISMA funcion, asi que no pueden divergir.
-using Cop2Fn = void (*)(Rsp*, u32);
+using Cop2Fn = void (KJIT_ABI *)(Rsp*, u32);
 namespace {
-template<u32 FN> auto cop2Thunk(Rsp* r, u32 op) -> void { r->execCop2T<FN>(op); }
+template<u32 FN> KJIT_ABI void cop2Thunk(Rsp* r, u32 op) { r->execCop2T<FN>(op); }
 template<u32... I> constexpr auto makeCop2Tab(std::integer_sequence<u32, I...>) {
   return std::array<Cop2Fn, 64>{ &cop2Thunk<I>... };
 }

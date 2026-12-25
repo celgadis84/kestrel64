@@ -2033,12 +2033,4 @@ auto doRelaunch() -> void {
 
 }  // namespace kestrel::ui
 
-#else   // !_WIN32
-
-namespace kestrel::ui {
-auto attach(void*, const Hooks&) -> void {}
-auto relaunchPending() -> bool { return false; }
-auto doRelaunch() -> void {}
-}  // namespace kestrel::ui
-
-#endif
+#endif  // _WIN32 (fuera de Windows: menu_imgui.cpp)

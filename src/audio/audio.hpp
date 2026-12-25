@@ -2,7 +2,7 @@
 // Audio -- host audio sink fed from the AI DMA.
 //
 // Responsibility: take the big-endian s16 stereo PCM that the audio microcode leaves in RDRAM
-// and play it on the host device (Windows waveOut; no-ops elsewhere). Pacing of the guest is
+// and play it on the host device (waveOut on Windows, miniaudio elsewhere). Pacing of the guest is
 // done by the AI model in Memory, not here.
 //
 // Invariants:
@@ -20,8 +20,8 @@
 // microcode leaves in RDRAM and actually pushes it to the speakers.
 //
 // Design notes:
-//  - Windows-only backend (waveOut / winmm). On other platforms the calls compile
-//    to no-ops, so the emulator core stays portable.
+//  - Two backends behind the same ring: waveOut (winmm) on Windows, miniaudio on the
+//    rest (PulseAudio/ALSA/JACK, Core Audio), which loads the system libraries at run time.
 //  - Fully decoupled from the deterministic core: init/push/shutdown never touch
 //    emulated state and never write RDRAM, so systemtest and the lockstep/threaded
 //    framebuffer md5 are unaffected. It only *reads* RDRAM sample bytes.

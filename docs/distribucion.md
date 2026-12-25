@@ -160,3 +160,11 @@ La distincion se hace con `GetConsoleProcessList`: si el proceso es el **unico**
 consola, esa consola la creo Windows al lanzarlo desde el Explorador. Lanzado desde MSYS2 o
 `cmd` la shell tambien esta adjunta y el contador es mayor, con lo que el arranque en pausa se
 conserva intacto para el flujo de depuracion y para los gates.
+
+## Linux y macOS — `sh scripts/dist_unix.sh <build>`
+
+Deja `kestrel64-<version>-{linux,macos}-x86_64.tar.gz` con el ejecutable, libc++/libunwind/GLFW en
+`lib/` (rpath relativo), el lanzador, licencias, `LEEME.txt` y `VERSION.txt`. Vulkan no se
+incluye, por la misma razon que `vulkan-1.dll`. El binario enlaza la glibc de la maquina que
+compila: el paquete publicado sale de CI en Ubuntu 24.04 y no arranca en sistemas mas viejos.
+En macOS se firma ad hoc; sin notarizar hay que abrirlo la primera vez con clic derecho > Abrir.

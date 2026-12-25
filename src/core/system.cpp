@@ -716,7 +716,8 @@ auto System::applyLiveOpts() -> void {
   // Lo aplicado la ultima vez: solo se toca lo que cambio (recargar trucos o tirar la cinta
   // de rebobinado sin motivo no es gratis ni inocuo).
   static rt::LiveOpts cur = rt::liveFromEnv();
-  if(o.cheats != cur.cheats) cheats.reload(romPath, o.cheats);
+  const bool reread = rt::cheatsReq.exchange(false, std::memory_order_acq_rel);
+  if(reread || o.cheats != cur.cheats) cheats.reload(romPath, o.cheats);
   if(o.rewind != cur.rewind || o.rewindMb != cur.rewindMb || o.rewindFields != cur.rewindFields)
     rewinder.configure(o.rewind, o.rewindMb, o.rewindFields);
   if(o.texfx != cur.texfx || o.texdump != cur.texdump || o.texpack != cur.texpack) {
@@ -733,6 +734,13 @@ auto System::run() -> void {
   // del RCP y no se salta nada.
   if(const char* ls = std::getenv("KESTREL_LOADSTATE"))
     stateLoadReq.store(std::atoi(ls), std::memory_order_release);
+
+  // El invitado no ejecuta nada hasta que GPU-RDP este arriba o haya caido. Con la cache de
+  // shaders fria el arranque son segundos (17 s con lavapipe): el primer trabajo del RDP se
+  // quedaba esperandolo, vencia el plazo del freno (kPaceMaxWait) y el juego leia el
+  // framebuffer sin pintar (systemtest "RDP STATUS", 4 fallos).
+  if(memory.rcpMode == Memory::RcpMode::Threaded && gpurdp::built && gpurdp::wanted())
+    while(!shutdown.load() && !memory.gpuFailed() && !memory.gpuWaitReady(100)) {}
 
   // Ciclos de RSP: los publica el propio core en cada step(), asi que el contador vale igual
   // en Lockstep (interleave del bucle) que en Threaded (tarea entera en el worker).

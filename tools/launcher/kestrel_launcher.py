@@ -55,12 +55,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 #
 # Todo lo demas -- el servidor, la API, la interfaz -- es identico en los dos casos.
 FROZEN = getattr(sys, "frozen", False)
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def state_dir():
+    """Carpeta de datos del usuario segun el sistema."""
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or home
+    elif sys.platform == "darwin":
+        base = os.path.join(home, "Library", "Application Support")
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    return os.path.join(base, "kestrel64")
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 if FROZEN:
     RES = getattr(sys, "_MEIPASS", HERE)          # recursos empaquetados (solo lectura)
     APPDIR = os.path.dirname(os.path.abspath(sys.executable))
     KESTREL = APPDIR
-    STATE = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "kestrel64")
+    STATE = state_dir()
 else:
     RES = HERE
     KESTREL = os.path.dirname(os.path.dirname(HERE))   # .../N64/kestrel64
@@ -166,7 +181,7 @@ def builds():
          "Rasterizador propio en CPU. Determinista, no necesita GPU. Es el oraculo."),
         ("build-gpu", "gpurdp", "GPU-RDP", GPURDP_DESC),
     ):
-        exe = os.path.join(KESTREL, d, "kestrel64.exe")
+        exe = os.path.join(KESTREL, d, "kestrel64" + EXE)
         if os.path.isfile(exe):
             out.append(dict(id=pid, label=label, desc=desc, exe=exe, dir=d,
                             mtime=int(os.path.getmtime(exe))))
@@ -178,7 +193,7 @@ def builds():
             "soft": "Rasterizador propio en CPU. Determinista, no necesita GPU. Es el oraculo.",
             "gpurdp": GPURDP_DESC,
         }
-        for fname in ("kestrel64.exe", "kestrel64-soft.exe"):
+        for fname in ("kestrel64" + EXE, "kestrel64-soft" + EXE):
             exe = os.path.join(APPDIR, fname)
             if not os.path.isfile(exe):
                 continue
@@ -458,7 +473,8 @@ class Emu:
         e.update({k: str(v) for k, v in env.items()})
         # El exe es de MSYS2 CLANG64 y va enlazado contra sus dll: sin esto en PATH el
         # proceso muere en silencio al arrancar, sin una sola linea de salida.
-        e["PATH"] = "C:\\msys64\\clang64\\bin" + os.pathsep + e.get("PATH", "")
+        if os.name == "nt":
+            e["PATH"] = "C:\\msys64\\clang64\\bin" + os.pathsep + e.get("PATH", "")
         cmd = [exe, rom] + list(argv)
         with self.lock:
             self.lines = []
@@ -665,6 +681,9 @@ class H(BaseHTTPRequestHandler):
 
     def _browse(self, d):
         if not d:
+            if os.name != "nt":
+                home = os.path.expanduser("~")
+                return dict(cwd="", up=None, dirs=[dict(name="~", path=home), dict(name="/", path="/")])
             # raices: unidades de Windows
             roots = []
             for c in "CDEFGHIJKLMNOPQRSTUVWXYZ":
@@ -842,7 +861,7 @@ class H(BaseHTTPRequestHandler):
         env["KESTREL_LAUNCHER"] = "1"   # la partida la apunta el lanzador (meta_played)
         bl = pick_exe(prof.get("plugin", "auto"))
         if not bl:
-            return dict(ok=False, error="no hay ningun kestrel64.exe compilado")
+            return dict(ok=False, error="no hay ningun kestrel64 compilado")
         if bl["id"] == "soft":
             env["KESTREL_GPURDP"] = "0"
         # El mapeo del mando va en fichero, no en variables: son 18 asignaciones por
@@ -921,11 +940,16 @@ def open_app(url):
     """Modo aplicacion: ventana sin barra de direcciones ni pestanas. Si no hay ningun
     navegador basado en Chromium, se abre en el predeterminado y ya."""
     prof = os.path.join(CACHE, "chrome-profile")
-    for exe in (
+    import shutil
+    found = [shutil.which(n) for n in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge")] \
+        if os.name != "nt" else []
+    for exe in [x for x in found if x] + [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    ):
+    ]:
         if os.path.isfile(exe):
             try:
                 subprocess.Popen([exe, "--app=" + url, "--window-size=1500,950",

@@ -13,7 +13,9 @@
   #include <netdb.h>
   #include <arpa/inet.h>
   #include <unistd.h>
-  static auto closesock(long long s) -> void { ::close((int)s); }
+  // En Linux close() no despierta a otro hilo bloqueado en accept()/recv() sobre el mismo
+  // socket (en Windows y macOS si): sin el shutdown previo el proceso no terminaba al salir.
+  static auto closesock(long long s) -> void { ::shutdown((int)s, SHUT_RDWR); ::close((int)s); }
   static constexpr long long INVALID_SOCKET_V = -1;
 #endif
 

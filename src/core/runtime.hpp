@@ -106,6 +106,8 @@ inline std::mutex        liveMx;
 inline LiveOpts          liveOpts;
 inline bool              liveSeeded = false;   // liveOpts ya partio del entorno de arranque
 inline std::atomic<bool> liveReq{false};
+// The .cht was edited in place (same path): reread it. Set before liveReq.
+inline std::atomic<bool> cheatsReq{false};
 // Ultimo juego de valores pedido (o el de arranque). Con liveMx cogido.
 inline auto liveCurrentLocked() -> LiveOpts& {
   if(!liveSeeded) { liveOpts = liveFromEnv(); liveSeeded = true; }

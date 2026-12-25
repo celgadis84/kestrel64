@@ -173,7 +173,8 @@ su sección aquí y el detalle va al documento de profundidad correspondiente.
   libultra `osAiSetNextBuffer`, ares `dmaAddressCarry`). Aviso `[ai] HW:` las 4 primeras veces.
   Estado guardado v23 (`ai_carry`; se aceptan v14..v22).
 - Diagnóstico: `KESTREL_AUDIOSTAT` y volcado a WAV con `KESTREL_WAVDUMP`.
-- Limitación: solo Windows (GAPS #8, multiplataforma).
+- Salida: `waveOut` en Windows, miniaudio (PulseAudio/ALSA/JACK/CoreAudio) en el resto
+  (`docs/MULTIPLATAFORMA.md`).
 
 ## Hilos y modelo de tiempo
 

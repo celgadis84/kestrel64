@@ -52,3 +52,47 @@ jobs:
             echo "== $t =="
             ./build-ci/$t.exe || exit 1
           done
+
+  # Linux y macOS, x86-64 los dos: el recompilador solo emite x86 (docs/MULTIPLATAFORMA.md).
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 libc++-18-dev libc++abi-18-dev \
+            ninja-build glslang-tools libglfw3-dev
+          echo "CC=clang-18" >> "$GITHUB_ENV"
+          echo "CXX=clang++-18" >> "$GITHUB_ENV"
+          echo "EXTRA=-DCMAKE_CXX_FLAGS=-stdlib=libc++ -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld" >> "$GITHUB_ENV"
+
+      - name: dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja glslang glfw
+
+      - name: build
+        run: |
+          cmake -S . -B build-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DKESTREL_GPU=ON -DKESTREL_BUILD_LOCAL=OFF $EXTRA
+          cmake --build build-ci -j4 --target kestrel64
+
+      - name: unit tests
+        run: |
+          T="rsp_test save_test wildmem_test cheat_test archive_test rewind_test watch_test pif_test tpak_test"
+          cmake --build build-ci -j4 --target $T
+          for t in $T; do echo "== $t =="; ./build-ci/$t; done
+
+      - name: package
+        run: sh scripts/dist_unix.sh build-ci
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kestrel64-${{ matrix.os }}
+          path: kestrel64-*.tar.gz
+          if-no-files-found: error

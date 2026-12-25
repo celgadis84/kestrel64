@@ -10719,3 +10719,17 @@ CombinerOverflow 45.54 -> 45.41, SetPrimColor32BPP 0.79 -> 0.78. Baseline
   34,50 / 66,50 / 43,67 / 32,56 (clean / dirty / i$ / uncached) contra 34,51 / 66,52 / 43,67 /
   32,50 de la consola. SM64 60 campos en phys: CPI real 1,076 -> 1,106.
 - gate_quick phys + lock ALL OK (md5 sm64 b5521b24... sin cambios).
+
+## 2026-12-25 — Linux x86-64 completo; macOS escrito sin probar (GAPS #8)
+
+- Cuelgue de threaded-jit en Linux: `lwc2Thunk`/`swc2Thunk`/`cop2Thunk` se llamaban desde el JIT
+  del RSP sin `KJIT_ABI` (SIGSEGV en SSV). El proceso que no salia: hilo bloqueado en `accept`,
+  arreglado con `shutdown` antes de `close`.
+- Nuevo fuera de Windows: menu, biblioteca y ficha en ImGui, audio por miniaudio, presentador
+  OpenGL de respaldo, relanzado, `scripts/dist_unix.sh`, trabajo `unix` en CI y release.
+- El invitado espera a que GPU-RDP termine de arrancar (`System::run`). Con los shaders sin
+  cachear, el primer trabajo del RDP vencia el freno y se leia el framebuffer sin pintar.
+- Vulkan por CPU (lavapipe) ya no se elige solo: cae a SoftRDP salvo `KESTREL_GPURDP=1`.
+- Siete pruebas unitarias no enlazaban desde `d0e4cdc` (faltaba `cartnet.cpp`), tambien en Windows.
+- Linux: systemtest 0/3721 · 0/2 · 0/6 en interp, jit, rspinterp, threaded, threaded-jit,
+  rspnolink, gpurdp y gpurdp-jit; sm64 `b5521b24` en threaded-jit y gpurdp-jit.
